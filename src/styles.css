@@ -641,6 +641,10 @@ kbd { border: 1px solid #ffffff42; background: #ffffff1c; border-radius: 5px; li
 }
 .business-metrics dt { color: #516779; font-size: 10px; line-height: 1.25; }
 .business-metrics dd { margin: 3px 0 0; color: #1b3b51; font-size: 13px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.portfolio-metrics { row-gap: 12px; }
+.portfolio-metrics dd small { display: block; margin-top: 2px; color: var(--muted); font-size: 10px; font-weight: 600; }
+.portfolio-metrics .quote-up { color: #286451; }
+.portfolio-metrics .quote-down { color: #9d4137; }
 .business-nav { display: flex; flex-wrap: wrap; gap: 3px; margin: 7px 0 10px; border-bottom: 1px solid var(--line); }
 .business-nav .button { border-radius: 0; min-height: 37px; color: var(--muted); padding-inline: 10px; }
 .business-nav [aria-pressed="true"] { border-bottom: 2px solid #326782; color: #153e59; }
@@ -669,7 +673,10 @@ kbd { border: 1px solid #ffffff42; background: #ffffff1c; border-radius: 5px; li
 .business-feedback { background: #e7f1eb; color: #2c5a47; margin: 0 0 7px; }
 .business-order { background: #eef5f9; border-color: #becfdb; margin-bottom: 9px; }
 .business-order label { display: grid; gap: 4px; margin-top: 5px; color: var(--muted); font-size: 11px; font-weight: 700; }
-.business-order input { width: min(160px, 100%); min-height: 35px; padding: 5px 8px; border: 1px solid #c5d4df; border-radius: 7px; background: #fff; color: var(--ink); }
+.business-order input, .business-order select { width: 100%; min-width: 0; min-height: 38px; padding: 5px 8px; border: 1px solid #c5d4df; border-radius: 7px; background: #fff; color: var(--ink); }
+#business-order input { width: min(160px, 100%); }
+.business-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); gap: 6px 10px; }
+#company-formation .business-caption { margin: 9px 0 5px; }
 .business-order > .button { margin-top: 3px; min-height: 35px; }
 .business-rules { margin-top: 12px; padding: 9px 11px; border: 1px solid #dae5ec; border-radius: 8px; background: #f2f7fa; }
 .business-rules h3 { margin: 0 0 4px; font-size: 13px; }
@@ -679,6 +686,8 @@ kbd { border: 1px solid #ffffff42; background: #ffffff1c; border-radius: 5px; li
   .business-overview { gap: 6px; padding: 7px; }
   .business-metrics dd { font-size: 12px; }
   .business-card { padding: 7px 8px; }
+  .portfolio-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .business-order input, .business-order select, .business-order > .button { min-height: 44px; font-size: 16px; }
   .business-line .button { white-space: nowrap; }
   .quote-history { width: 31px; }
 }

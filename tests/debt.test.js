@@ -119,6 +119,7 @@ test('signed cash blocks stock purchases and margin enforcement never spends an 
   assert.ok(!legalActions(game).some(({ type }) => ['buyStock', 'openMargin', 'topUpMargin'].includes(type)));
 
   game.business.market.margins[0][0] = { shares: 1, debt: 80 };
+  Object.assign(game.business.market.quotes[0], { price: 60, history: [60], available: 99 });
   const deficit = play(game, { type: 'roll' }, () => assert.fail('Pending margin settlement must precede dice'));
   assert.equal(deficit.debt.amount, 21);
   assert.equal(deficit.players[0].cash, -20);

@@ -1,13 +1,14 @@
 import { BOARD } from './board.js';
 import { debtShortfall } from './debt.js';
-import { COMPANY_COSTS, loanInterest } from './business.js';
-import { marginInfo, orderFee, sharesToCure } from './market.js';
+import { COMPANY_COSTS, IPO_MIN_CAPITAL, loanInterest, sectorOf } from './business.js';
+import { dividendAmount } from './dividends.js';
+import { marginInfo, sharesToCure, stockProceeds } from './market.js';
 
 function sellForCash(market, id, option, needed) {
   const price = market.quotes[option.index].price;
   const debt = option.type === 'sellMargin' ? market.margins[id][option.index].debt : 0;
   let amount = Math.min(option.max, Math.max(option.min, Math.ceil((needed + debt) / price)));
-  while (amount < option.max && amount * price - orderFee(amount * price) - debt < needed) amount++;
+  while (amount < option.max && stockProceeds(price, amount) - debt < needed) amount++;
   return { ...option, amount };
 }
 
@@ -54,6 +55,15 @@ export function chooseBusinessAction(game, player, actions, reserve) {
   const loans = game.business.loans[player.id];
   const company = game.business.companies[player.id];
 
+  if (game.phase === 'dividend') {
+    const quote = game.business.market.quotes[game.dividend];
+    const cash = options.find(({ type }) => type === 'dividendCash');
+    const stock = options.find(({ type }) => type === 'dividendStock');
+    const defer = options.find(({ type }) => type === 'deferDividend');
+    if (cash && (quote.capital - dividendAmount(quote) >= COMPANY_COSTS[1] || player.cash < reserve)) return cash;
+    return quote.profit < 20 && quote.capital < COMPANY_COSTS[1] ? (defer ?? stock) : stock;
+  }
+
   if (game.phase === 'debt') {
     const gap = debtShortfall(game);
     const liquid = options.find(({ type }) => type === 'sellStock' || type === 'sellMargin');
@@ -84,7 +94,12 @@ export function chooseBusinessAction(game, player, actions, reserve) {
   const preferredSite = [...sites].sort((a, b) => BOARD[b].price - BOARD[a].price)[0];
   if (!company && preferredSite !== undefined) {
     const opening = options.find(({ type, index }) => type === 'foundCompany' && index === preferredSite);
-    if (opening && available >= opening.cost) return opening;
+    if (opening && available >= opening.cost) {
+      const { demand } = game.business.market;
+      const siteSector = sectorOf(preferredSite);
+      const sector = demand[siteSector] === Math.max(...demand) ? siteSector : demand.indexOf(Math.max(...demand));
+      return { ...opening, sector, companyType: available >= IPO_MIN_CAPITAL ? 'public' : 'private' };
+    }
     const need = COMPANY_COSTS[0] - available;
     if (need > 0 && !loans.length) {
       const loan = options.find(({ type, max }) => type === 'borrow' && max >= need);
@@ -92,6 +107,9 @@ export function chooseBusinessAction(game, player, actions, reserve) {
     }
   }
   const expansion = options.find(({ type }) => type === 'expandCompany');
-  if (expansion && available >= expansion.cost + 100 && company.lastResult?.net >= 24) return expansion;
+  if (expansion && company.lastResult?.net >= 24) {
+    const investmentCash = company.type === 'public' ? game.business.market.quotes[company.ticker].capital : available;
+    if (investmentCash >= expansion.cost + 100) return expansion;
+  }
   return marketDecision(game, player, options, available);
 }

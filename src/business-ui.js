@@ -1,16 +1,21 @@
 import { BOARD } from './board.js';
-import { COMPANY_COSTS, LOAN_LTV, LOAN_RATE, LOAN_TERM, businessDebt, companyProjection, loanInterest, sectorOf } from './business.js';
+import { COMPANY_COSTS, COMPANY_TYPES, IPO_MIN_CAPITAL, LOAN_LTV, LOAN_RATE, LOAN_TERM, businessDebt, companyProjection, loanInterest } from './business.js';
+import { DIVIDEND_LABELS, dividendAmount } from './dividends.js';
 import { netWorth } from './game.js';
-import { MAINTENANCE, MARGIN_RATE, MARKET_FEE, ORDER_LIMIT, SECTORS, marginInfo, marketNews, orderFee } from './market.js';
+import {
+  DIVIDEND_PERIOD, INITIAL_SHARES, IPO_MAX_PRICE, IPO_MAX_SHARES, IPO_MIN_PRICE, MAINTENANCE, MARGIN_RATE,
+  MARKET_FEE, ORDER_LIMIT, SECTORS, buyValue, marginInfo, marketNews, orderFee, sellValue, sharesForSale,
+} from './market.js';
+import { portfolioEntries } from './portfolio.js';
 
-export const BUSINESS_TABS = { company: 'Công ty', loans: 'Vay vốn', stocks: 'Cổ phiếu' };
+export const BUSINESS_TABS = { company: 'Công ty', loans: 'Vay vốn', stocks: 'Cổ phiếu', portfolio: 'Danh mục cổ phiếu' };
 
 const ORDER_LABELS = {
   borrow: 'Vay vốn', repayLoan: 'Trả gốc', buyStock: 'Mua cổ phiếu', sellStock: 'Bán cổ phiếu',
   openMargin: 'Mua ký quỹ', sellMargin: 'Bán ký quỹ', topUpMargin: 'Bổ sung vốn',
 };
 
-const COMPANY_LABELS = { foundCompany: 'Thành lập', expandCompany: 'Mở rộng', closeCompany: 'Thanh lý' };
+const COMPANY_LABELS = { expandCompany: 'Mở rộng', closeCompany: 'Thanh lý' };
 
 function orderButton({ type, index }, label = ORDER_LABELS[type]) {
   return `<button class="button button-outline" type="button" data-business-order="${type}" data-index="${index}">${label}</button>`;
@@ -22,32 +27,63 @@ function companyButton({ type, index, cost, proceeds }, money) {
     data-business-deal="${type}" data-index="${index}">${COMPANY_LABELS[type]} · ${price}</button>`;
 }
 
+function formationForm(game, sites, money) {
+  const canList = game.players[0].cash >= IPO_MIN_CAPITAL;
+  return `<form class="business-card business-order" id="company-formation">
+    <div class="business-form-grid">
+      <label><span id="company-site-label">Trụ sở</span><select name="index" aria-labelledby="company-site-label">${sites.map(({ index }) =>
+        `<option value="${index}">${BOARD[index].name}</option>`).join('')}</select></label>
+      <label><span id="company-sector-label">Lĩnh vực</span><select name="sector" aria-labelledby="company-sector-label">${SECTORS.map(({ name }, sector) =>
+        `<option value="${sector}">${name}</option>`).join('')}</select></label>
+      <label><span id="company-type-label">Loại hình</span><select name="companyType" aria-labelledby="company-type-label">
+        <option value="private">Công ty TNHH</option>
+        <option value="public"${canList ? '' : ' disabled'}>Công ty Cổ phần</option>
+      </select></label>
+    </div>
+    <div class="business-form-grid" data-ipo-fields hidden>
+      <label><span>Số cổ phiếu phát hành</span><input name="shares" type="number" min="${INITIAL_SHARES}" max="${IPO_MAX_SHARES}" value="${INITIAL_SHARES}" required disabled></label>
+      <label><span>Giá phát hành (xu/cổ phiếu)</span><input name="issuePrice" type="number" min="${IPO_MIN_PRICE}" max="${IPO_MAX_PRICE}" value="${IPO_MIN_PRICE}" required disabled></label>
+    </div>
+    <p class="business-caption" id="company-formation-estimate" aria-live="polite">Vốn thành lập ${money(COMPANY_COSTS[0])}.</p>
+    <button class="button button-dark" type="submit">Thành lập công ty</button>
+  </form>`;
+}
+
 function companyPanel(game, options, money) {
-  const company = game.business.companies[0];
+  const { companies, market } = game.business;
+  const company = companies[0];
   const activeOrders = options.filter(({ type }) => Object.hasOwn(COMPANY_LABELS, type));
   if (!company) {
-    const sites = activeOrders.filter(({ type }) => type === 'foundCompany');
+    const sites = options.filter(({ type }) => type === 'foundCompany');
     const properties = game.deeds.filter((deed) => deed?.owner === 0 && !deed.mortgaged).length;
-    return `<p class="business-caption">Thành lập một công ty với ${money(COMPANY_COSTS[0])}. Đất phố mở công ty bán lẻ, ga mở công ty vận tải và ô điện/nước mở công ty tiện ích.</p>
-      ${sites.length ? `<ul class="business-list">${sites.map((site) => `<li class="business-card business-line">
-        <span><strong>${BOARD[site.index].name}</strong><small>Trụ sở · ${SECTORS[sectorOf(site.index)].name}</small></span>${companyButton(site, money)}</li>`).join('')}</ul>` :
+    return `<p class="business-caption">Công ty TNHH cần ${money(COMPANY_COSTS[0])} và không niêm yết. Công ty Cổ phần cần ít nhất ${money(IPO_MIN_CAPITAL)} và niêm yết ngay khi thành lập.</p>
+      ${sites.length ? formationForm(game, sites, money) :
         `<p class="business-empty">${!properties ? 'Sở hữu một tài sản chưa thế chấp để đặt trụ sở.' :
           game.players[0].cash < COMPANY_COSTS[0] ? `Cần thêm ${money(COMPANY_COSTS[0] - game.players[0].cash)} vốn thành lập.` :
             'Bạn có thể thành lập công ty trong lượt của mình.'}</p>`}`;
   }
 
-  const sector = sectorOf(company.site);
-  const projected = companyProjection(company, game.business.market.quotes[sector].change * 3);
+  const sector = SECTORS[company.sector].name;
+  const quote = market.quotes[company.ticker];
+  const projected = companyProjection(company, market.demand[company.sector] * 3);
   const result = company.lastResult;
   const signed = (value) => `${value >= 0 ? '+' : '−'}${money(Math.abs(value))}`;
   return `<div class="business-card">
-    <div class="business-line"><span><strong>${BOARD[company.site].name}</strong><small>Công ty ${SECTORS[sector].name.toLowerCase()}</small></span>
+    <div class="business-line"><span><strong>${BOARD[company.site].name}</strong><small>Công ty ${COMPANY_TYPES[company.type]} · ${sector}${quote ? ` · ${quote.symbol}` : ''}</small></span>
       <span class="business-chip">Cấp ${company.level} / ${COMPANY_COSTS.length}</span></div>
     <dl class="business-metrics"><div><dt>Lượt ghé vòng này</dt><dd>${company.visits}</dd></div>
       <div><dt>Chi phí vận hành</dt><dd>${money(projected.expense)}</dd></div>
       <div><dt>${result ? `Lãi/lỗ vòng ${result.round}` : 'Lợi nhuận dự kiến'}</dt><dd>${signed(result?.net ?? projected.net)}</dd></div></dl>
     ${!result ? '<p class="business-caption">Công ty chốt sổ sau vòng hoạt động trọn vẹn đầu tiên.</p>' :
       `<p class="business-caption">Doanh thu kỳ trước ${money(result.revenue)} · Lợi nhuận dự kiến kỳ này ${signed(projected.net)}.</p>`}
+    ${quote ? `<dl class="business-metrics">
+      <div><dt>Vốn công ty</dt><dd>${money(quote.capital)}</dd></div>
+      <div><dt>Cổ phiếu lưu hành</dt><dd>${quote.issued}</dd></div>
+      <div><dt>Cổ tức vòng ${quote.nextDividend}</dt><dd>${money(dividendAmount(quote))}</dd></div>
+      </dl>
+      ${quote.arrears ? `<p class="business-alert">Phải trả kỳ tới, gồm ${money(quote.arrears)} chuyển tiếp đã cộng 10% lãi.</p>` : ''}
+      ${quote.lastDividend ? `<p class="business-caption">Vòng ${quote.lastDividend.round} · ${DIVIDEND_LABELS[quote.lastDividend.type]} · ${quote.lastDividend.issued ? `${quote.lastDividend.issued} cổ phiếu mới` : money(quote.lastDividend.amount)}.</p>` : ''}
+      <p class="business-caption">Cổ tức dự kiến bằng 50% lợi nhuận kỳ, tối thiểu 1 xu, cộng khoản đã hoãn. Mở rộng công ty dùng vốn công ty.</p>` : ''}
     ${activeOrders.length ? `<div class="business-actions">${activeOrders.map((option) => companyButton(option, money)).join('')}</div>` : ''}
     </div>`;
 }
@@ -73,7 +109,7 @@ function historyChart(quote, symbol) {
   if (quote.history.length < 2) return '';
   const low = Math.min(...quote.history) - 1;
   const span = Math.max(...quote.history) - low;
-  return `<span class="quote-history" role="img" aria-label="Giá ${symbol} theo vòng, ${quote.history.join(', ')} xu">
+  return `<span class="quote-history" role="img" aria-label="Giá ${symbol} theo vòng, ${quote.history.map((price) => price.toLocaleString('vi-VN', { maximumFractionDigits: 3 })).join(', ')} xu">
     ${quote.history.map((value) => `<i style="--height:${Math.round(26 + (value - low) * 74 / span)}%" aria-hidden="true"></i>`).join('')}</span>`;
 }
 
@@ -83,9 +119,10 @@ function stocksPanel(game, options, money) {
   const window = open ? `Còn ${ORDER_LIMIT - market.orders}/${ORDER_LIMIT} lệnh trong lượt này.` :
     'Sàn mở ở đầu lượt của bạn, trước lần tung đầu tiên.';
   return `<p class="business-news">${marketNews(market)}</p>
+    <p class="business-caption">${market.quotes.length} mã niêm yết. Giá cập nhật mỗi vòng và cổ tức đến hạn mỗi ${DIVIDEND_PERIOD} vòng.</p>
     <p class="business-caption">${window} Phí ${MARKET_FEE}% mỗi lệnh. Lãi ký quỹ ${MARGIN_RATE}%/vòng, ngưỡng duy trì ${MAINTENANCE}%.</p>
     <ul class="business-list">${market.quotes.map((quote, index) => {
-      const { name, symbol } = SECTORS[index];
+      const { name, symbol, sector, nextDividend } = quote;
       const margin = marginInfo(market, 0, index);
       const holding = market.holdings[0][index];
       const actions = options.filter((option) => option.market && option.index === index);
@@ -94,11 +131,44 @@ function stocksPanel(game, options, money) {
         <div class="quote-price"><strong>${money(quote.price)}</strong>
         <small class="${quote.change < 0 ? 'quote-down' : 'quote-up'}">${quote.change > 0 ? '+' : ''}${quote.change.toLocaleString('vi-VN')}%</small></div>
       </div>
+      <p class="business-caption">${SECTORS[sector].name} · ${sharesForSale(quote, 0)} cổ phiếu đang chào bán · Cổ tức vòng ${nextDividend}</p>
       <p class="business-caption">Sở hữu ${holding} cổ phiếu${margin ? ` · Ký quỹ ${margin.shares} cổ phiếu · Dư nợ ${money(margin.debt)} · Tỷ lệ vốn ${margin.ratio}%` : ''}</p>
       ${margin?.shortfall ? `<p class="business-alert">Thiếu ${money(margin.shortfall)} ký quỹ. Bổ sung vốn trước khi tung để tránh bán bắt buộc.</p>` : ''}
       ${actions.length ? `<div class="business-actions">${actions.map((option) => orderButton(option)).join('')}</div>` : ''}
       </li>`;
     }).join('')}</ul>`;
+}
+
+function portfolioPanel(game, _options, money) {
+  const { market } = game.business;
+  const positions = portfolioEntries(market, 0);
+  const hasUnknownCost = positions.some(({ shares, averageCost }) => shares && averageCost === null);
+  return `<h3 class="business-subhead">Danh mục cổ phiếu của tôi</h3>
+    ${!positions.length ? `<p class="business-empty">Bạn chưa nắm giữ cổ phiếu hoặc nhận cổ tức.</p>
+      <button class="button button-outline" type="button" data-business-tab="stocks">Xem sàn cổ phiếu</button>` :
+        `<p class="business-caption">Giá vốn gồm phí mua. Lãi/lỗ tạm tính bằng giá trị cổ phiếu đang giữ trừ giá vốn, chưa tính phí bán và lãi vay ký quỹ.</p>
+        ${market.portfolioSince === undefined ? '' : '<p class="business-caption">Cổ tức được ghi nhận kể từ khi ván lưu được nâng cấp.</p>'}
+        ${hasUnknownCost ? '<p class="business-caption">Ván lưu cũ thiếu lịch sử mua của một số mã. Các mã đó sẽ có giá vốn mới sau khi bạn bán hết và mua lại.</p>' : ''}
+        <ul class="business-list">${positions.map((entry) => portfolioCard(entry, money)).join('')}</ul>`}`;
+}
+
+function portfolioCard({ symbol, name, price, shares, pledged, averageCost, profit, cashDividends, stockDividends }, money) {
+  const displayedProfit = profit === null ? null : Math.round(profit * 1000) / 1000;
+  const amount = (value) => value === null ? '—' : money(value);
+  return `<li class="business-card">
+    <div class="business-line">
+      <div class="quote-name"><b>${symbol}</b><strong>${name}</strong></div>
+    </div>
+    <dl class="business-metrics portfolio-metrics">
+      <div><dt>Đang nắm giữ</dt><dd>${shares.toLocaleString('vi-VN')} cổ
+        ${pledged ? `<small>Gồm ${pledged.toLocaleString('vi-VN')} cổ ký quỹ</small>` : ''}</dd></div>
+      <div><dt>Giá vốn trung bình</dt><dd>${amount(averageCost)}</dd></div>
+      <div><dt>Giá hiện tại</dt><dd>${money(price)}</dd></div>
+      <div><dt>Lãi/lỗ tạm tính</dt><dd class="${displayedProfit > 0 ? 'quote-up' : displayedProfit < 0 ? 'quote-down' : ''}">${displayedProfit > 0 ? '+' : ''}${amount(displayedProfit)}</dd></div>
+      <div><dt>Cổ tức tiền mặt đã nhận</dt><dd>${money(cashDividends)}</dd></div>
+      <div><dt>Cổ tức cổ phiếu đã nhận</dt><dd>${stockDividends.toLocaleString('vi-VN')} cổ</dd></div>
+    </dl>
+  </li>`;
 }
 
 export function businessOrderPreview(game, option, amount, money) {
@@ -109,7 +179,9 @@ export function businessOrderPreview(game, option, amount, money) {
   if (type === 'borrow') return `Nhận ${money(amount)} · Lãi ${money(loanInterest(amount))}/vòng · Hạn vòng ${game.round + LOAN_TERM}.`;
   if (type === 'repayLoan') return `Dùng ${money(amount)} để giảm tiền gốc.`;
   if (type === 'topUpMargin') return `Chuyển ${money(amount)} tiền mặt vào giảm dư nợ ký quỹ.`;
-  const value = game.business.market.quotes[index].price * amount;
+  const { price } = game.business.market.quotes[index];
+  const buying = type === 'buyStock' || type === 'openMargin';
+  const value = buying ? buyValue(price, amount) : sellValue(price, amount);
   const fee = orderFee(value);
   if (type === 'buyStock') return `Thanh toán ${money(value + fee)}, gồm ${money(fee)} phí.`;
   if (type === 'openMargin') return `Trừ tiền mặt ${money(Math.ceil(value / 2) + fee)}, gồm ${money(fee)} phí · Vay ${money(Math.floor(value / 2))}.`;
@@ -122,7 +194,7 @@ export function businessOrderPreview(game, option, amount, money) {
 function orderPanel(game, option, money) {
   if (!option) return '';
   const { type, index, min, max } = option;
-  const title = option.market ? SECTORS[index].symbol : BOARD[index].name;
+  const title = option.market ? game.business.market.quotes[index].symbol : BOARD[index].name;
   const shares = ['buyStock', 'sellStock', 'openMargin', 'sellMargin'].includes(type);
   const amount = ['borrow', 'repayLoan'].includes(type) ? max :
     type === 'topUpMargin' ? Math.min(max, marginInfo(game.business.market, 0, index).shortfall || min) : min;
@@ -138,7 +210,7 @@ function orderPanel(game, option, money) {
 
 export function businessDashboard(game, tab, options, order, money) {
   const { principal, margin, payable, overdraft } = businessDebt(game, 0);
-  const panels = { company: companyPanel, loans: loansPanel, stocks: stocksPanel };
+  const panels = { company: companyPanel, loans: loansPanel, stocks: stocksPanel, portfolio: portfolioPanel };
   return `<dl class="business-overview business-metrics">
     <div><dt>Tiền mặt</dt><dd>${money(game.players[0].cash)}</dd></div>
     <div><dt>Tài sản ròng</dt><dd>${money(netWorth(game, 0))}</dd></div>

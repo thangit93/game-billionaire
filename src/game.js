@@ -4,8 +4,9 @@ import {
 } from './board.js';
 import {
   applyBusinessAction, businessActions, businessWorth, closeBusinessAccount, closeBusinessRound,
-  createBusiness, recordBusinessVisit, releaseCollateral, titleCommitment,
+  companyFormation, createBusiness, recordBusinessVisit, releaseCollateral, titleCommitment,
 } from './business.js';
+import { beginDividend } from './dividends.js';
 import { enforceMargin } from './market.js';
 import { availableCash, debtShortfall, OVERDRAFT_ROUNDS } from './debt.js';
 
@@ -45,12 +46,12 @@ export function createGame(botCount = 4, random = Math.random, mode = 'classic')
     phase: 'roll', dice: [0, 0], doubles: 0, players,
     decks: Object.fromEntries(Object.entries(DECKS).map(([type, deck]) => [type, shuffle(deck, random)])),
     deeds: BOARD.map(() => null), auction: null, debt: null, auctions: [], queue: [],
-    ...(mode === 'business' ? { business: createBusiness(players.length) } : {}),
+    ...(mode === 'business' ? { business: createBusiness(players.length, random) } : {}),
     log: [{ round: 1, player: first, kind: 'start', text: `${playerName(first)} tung cao nhất và đi trước.` }],
   };
 }
 
-export const actorId = (game) => game.auction?.actor ?? game.debt?.payer ?? game.current;
+export const actorId = (game) => game.auction?.actor ?? game.debt?.payer ?? game.business?.market.quotes[game.dividend]?.owner ?? game.current;
 export const buildCost = (index) => BOARD[index].build;
 export const mortgageValue = (index) => Math.floor(BOARD[index].price / 2);
 export const redemptionCost = (index) => Math.ceil(mortgageValue(index) * 1.1 - 1e-9);
@@ -168,6 +169,8 @@ export function legalActions(game) {
         ...(financing.length ? [] : [{ type: 'bankrupt' }]),
       ];
     }
+    case 'dividend':
+      return business;
     case 'end':
       return [{ type: 'end' }, ...financeActions(game, player.id).filter(({ type }) => type === 'build' || type === 'redeem'), ...business];
     default:
@@ -176,7 +179,8 @@ export function legalActions(game) {
 }
 
 export function matchesAction(legal, action) {
-  return legal.type === action?.type && legal.index === action.index && (legal.min === undefined ||
+  return legal.type === action?.type && legal.index === action.index &&
+    (legal.type !== 'foundCompany' || companyFormation(legal, action) !== null) && (legal.min === undefined ||
     (Number.isInteger(action.amount) && action.amount >= legal.min && action.amount <= legal.max));
 }
 
@@ -190,6 +194,7 @@ function finishIfAlone(game) {
   if (active.length !== 1) return false;
   game.phase = 'finished';
   game.auction = game.debt = null;
+  delete game.dividend;
   game.queue = [];
   game.auctions = [];
   addLog(game, `${playerName(active[0].id)} là người cuối cùng và thắng ván.`, 'win', active[0].id);
@@ -525,6 +530,8 @@ function resume(game, random, timeline) {
         game.phase = 'debt';
         addLog(game, `Khoản khất nợ ${-player.cash} xu của ${playerName(player.id)} đã đến hạn.`, 'money', player.id);
       }
+    } else if (task.type === 'dividend') {
+      beginDividend(game, task.ticker, (text, kind, id) => addLog(game, text, kind, id));
     } else if (task.type === 'payment') pay(game, task);
     else {
       const player = game.players[task.player];
@@ -607,7 +614,7 @@ export function play(game, action, random = Math.random, timeline) {
   const { index, type } = action;
 
   if (option.business) {
-    applyBusinessAction(updated, player.id, option, action.amount, (text, kind, id) => addLog(updated, text, kind, id));
+    applyBusinessAction(updated, player.id, option, action, (text, kind, id) => addLog(updated, text, kind, id));
     resume(updated, random, timeline);
     return updated;
   }

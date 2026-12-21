@@ -1,12 +1,12 @@
 import { BOARD, DECKS, LEGACY_TILES, MAX_LEVEL } from './board.js';
 import { SAVE_VERSION, buildCost, createGame, districts, stock } from './game.js';
-import { validBusiness } from './business.js';
+import { migrateBusiness, validBusiness } from './business.js';
 import { validCashBalance } from './debt.js';
 
 const GAME_KEY = 'pho-phuong.game.v2';
 const LEGACY_KEY = 'pho-phuong.game';
 const SETTINGS_KEY = 'pho-phuong.settings';
-const phases = ['roll', 'buy', 'auction', 'debt', 'end', 'finished'];
+const phases = ['roll', 'buy', 'auction', 'debt', 'dividend', 'end', 'finished'];
 const between = (value, min, max) => Number.isSafeInteger(value) && value >= min && value <= max;
 
 function read(key) {
@@ -28,6 +28,7 @@ function validGame(game) {
 
   const seat = (id) => between(id, 0, game.players.length - 1);
   const space = (index) => between(index, 0, BOARD.length - 1);
+  const ticker = (index) => between(index, 0, (game.business?.market?.quotes?.length ?? 0) - 1);
   const validPayment = (payment) => seat(payment?.payer) && (payment.receiver === null || seat(payment.receiver)) &&
     between(payment.amount, 1, Number.MAX_SAFE_INTEGER) && typeof payment.reason === 'string' &&
     (payment.loanSite === undefined || (game.business && payment.receiver === null && space(payment.loanSite)));
@@ -45,6 +46,7 @@ function validGame(game) {
     !game.auctions.every((index) => space(index) && BOARD[index].price) ||
     !game.queue.every((task) => {
       if (task?.type === 'payment') return validPayment(task);
+      if (task?.type === 'dividend') return ticker(task.ticker) && game.business.market.quotes[task.ticker]?.nextDividend === game.round;
       if (task?.type === 'startTurn') return true;
       if (task?.type === 'overdraftDue') return seat(task.payer);
       return task?.type === 'move' && seat(task.player) && between(task.distance, -3, BOARD.length - 1);
@@ -67,6 +69,11 @@ function validGame(game) {
   if (game.phase === 'debt' ? !validPayment(game.debt) : game.debt !== null) return false;
   if (game.debt?.overdraft && (game.debt.receiver !== null || game.debt.loanSite !== undefined ||
     game.players[game.debt.payer].overdraftUntil !== game.round || game.players[game.debt.payer].cash >= 0)) return false;
+  if (game.phase === 'dividend') {
+    const issuer = game.business?.market?.quotes?.[game.dividend];
+    if (!ticker(game.dividend) || !issuer || !seat(issuer.owner) || game.players[issuer.owner].out ||
+      issuer.nextDividend !== game.round) return false;
+  } else if (game.dividend !== undefined) return false;
   if (game.phase === 'buy') {
     const index = game.players[game.current].position;
     if (!BOARD[index].price || game.deeds[index]) return false;
@@ -122,6 +129,11 @@ function migrate(old) {
 export function restoreGame() {
   const game = read(GAME_KEY);
   if (validGame(game)) return game;
+  if (game?.version === SAVE_VERSION && between(game.round, 1, Number.MAX_SAFE_INTEGER - 3) &&
+    migrateBusiness(game) && validGame(game)) {
+    saveGame(game);
+    return game;
+  }
   const migrated = migrate(read(LEGACY_KEY));
   if (migrated) saveGame(migrated);
   return migrated;

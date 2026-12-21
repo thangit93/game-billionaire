@@ -9,8 +9,13 @@ import { validBusiness } from '../src/business.js';
 import { restoreGame } from '../src/storage.js';
 import { marginInfo, orderFee } from '../src/market.js';
 import { validCashBalance } from '../src/debt.js';
+import { portfolioEntries } from '../src/portfolio.js';
 
-const newBusiness = () => createGame(4, () => 0.5, 'business');
+function newBusiness() {
+  const game = createGame(4, () => 0.5, 'business');
+  Object.assign(game.business.market.quotes[0], { sector: 0, price: 60, history: [60] });
+  return game;
+}
 const rng = () => 0.5;
 const bot = createRuleBasedBot(() => 0);
 function own(game, owner, ...sites) {
@@ -30,7 +35,7 @@ test('business is opt-in and headquarters require a clean title', () => {
   assert.equal(legalActions(game).find(({ type }) => type === 'foundCompany').cost, 250);
   const company = play(game, { type: 'foundCompany', index: 1 });
   assert.equal(company.players[0].cash, 1250);
-  assert.deepEqual(company.business.companies[0], { site: 1, level: 1, openedRound: 1, visits: 0, lastResult: null });
+  assert.deepEqual(company.business.companies[0], { site: 1, type: 'private', sector: 0, level: 1, openedRound: 1, visits: 0, lastResult: null });
   assert.ok(!tradeable(company, 0).includes(1));
   assert.ok(!financeActions(company, 0).some(({ type, index }) => type === 'mortgage' && index === 1));
 });
@@ -79,7 +84,7 @@ test('a principal shortfall can be financed before the upcoming turn resumes', (
   let game = newBusiness();
   own(game, 0, 5, 35);
   game = play(game, { type: 'borrow', index: 5, amount: 80 });
-  game.round = 5;
+  for (let i = 0; i < 4; i++) game = closeRound(game);
   game.players[0].cash = 3;
   game = closeRound(game);
   assert.equal(game.phase, 'debt');
@@ -106,7 +111,7 @@ test('bankruptcy returns lender collateral to the bank auction', () => {
   let game = newBusiness();
   own(game, 0, 5);
   game = play(game, { type: 'borrow', index: 5, amount: 80 });
-  game.round = 5;
+  for (let i = 0; i < 4; i++) game = closeRound(game);
   game.players[0].cash = 3;
   game = closeRound(game);
   assert.deepEqual(legalActions(game), [{ type: 'deferDebt' }, { type: 'bankrupt' }]);
@@ -143,7 +148,8 @@ test('stock orders share the published price, charge fees and reset at a fresh t
   assert.equal(game.players[0].cash, 1377);
   assert.equal(game.business.market.holdings[0][0], 2);
   assert.throws(() => play(game, { type: 'buyStock', index: 0, amount: 1 }), /không hợp lệ/);
-  game = closeRound(game, () => 0);
+  let calls = 0;
+  game = closeRound(game, () => calls++ ? 0.5 : 0);
   assert.equal(game.business.market.quotes[0].price, 65);
   assert.equal(netWorth(game, 0), 1507);
   assert.equal(game.business.market.orders, 0);
@@ -175,6 +181,7 @@ test('a margin deficit at forced liquidation is settled before dice are rolled',
   game.players[0].cash = 0;
   own(game, 0, 5);
   game.business.market.margins[0][0] = { shares: 1, debt: 80 };
+  game.business.market.quotes[0].available--;
   const forced = play(game, { type: 'roll' }, () => assert.fail('Dice roll before deficit is settled'));
   assert.equal(forced.phase, 'debt');
   assert.equal(forced.debt.amount, 21);
@@ -221,5 +228,264 @@ test('business matches with 4–8 bots finish with consistent finances', async (
   }
   for (const type of ['foundCompany', 'expandCompany', 'borrow', 'repayLoan', 'buyStock', 'sellStock', 'openMargin', 'sellMargin']) {
     assert.ok(actionsTaken.has(type), `Bots did not use ${type} in the simulated matches.`);
+  }
+});
+
+test('the market opens with ten companies in randomly assigned industries', () => {
+  const first = createGame(4, () => 0.1, 'business');
+  const second = createGame(4, () => 0.9, 'business');
+  const { quotes } = first.business.market;
+  assert.equal(quotes.length, 10);
+  assert.equal(new Set(quotes.map(({ symbol }) => symbol)).size, 10);
+  assert.notDeepEqual(quotes.map(({ sector }) => sector), second.business.market.quotes.map(({ sector }) => sector));
+  const next = closeRound(first, () => 0.1);
+  assert.ok(next.business.market.quotes.every((quote, index) =>
+    quote.history.length === 2 && quote.price !== quotes[index].price));
+});
+
+const publicFormation = { type: 'foundCompany', index: 1, companyType: 'public', sector: 2 };
+const ticker = 10;
+
+function listedGame() {
+  const game = newBusiness();
+  own(game, 0, 1);
+  return play(game, publicFormation);
+}
+
+test('company type and sector are independent of headquarters and IPO requires 1000 xu', () => {
+  const game = newBusiness();
+  own(game, 0, 1);
+  const privateGame = play(game, { ...publicFormation, companyType: 'private', sector: 1 });
+  assert.equal(privateGame.business.companies[0].sector, 1);
+  assert.equal(privateGame.business.market.quotes.length, 10);
+  for (const choice of [{ sector: 3 }, { shares: 99 }, { issuePrice: 9 }, { shares: 101, issuePrice: 15 }]) {
+    assert.throws(() => play(game, { ...publicFormation, ...choice }), /không hợp lệ/);
+  }
+  game.players[0].cash = 999;
+  assert.throws(() => play(game, publicFormation), /không hợp lệ/);
+  game.players[0].cash = 1000;
+  const listed = play(game, publicFormation);
+  const quote = listed.business.market.quotes[ticker];
+  assert.equal(listed.players[0].cash, 0);
+  assert.equal(listed.business.companies[0].sector, 2);
+  assert.equal(quote.price, 10);
+  assert.equal(quote.capital, 1000);
+  assert.equal(quote.issued, 100);
+  assert.equal(listed.business.market.holdings[0][ticker], 100);
+  assert.equal(netWorth(listed, 0), netWorth(game, 0));
+  assert.ok(!legalActions(listed).some(({ type, index }) => type === 'buyStock' && index === ticker));
+  assert.ok(validBusiness(listed));
+});
+
+test('other players can buy listed shares, including on margin, without changing company capital', () => {
+  const game = listedGame();
+  game.current = 1;
+  assert.throws(() => play(game, { type: 'buyStock', index: ticker, amount: 50 }), /không hợp lệ/);
+  const bought = play(game, { type: 'buyStock', index: ticker, amount: 25 });
+  const financed = play(bought, { type: 'openMargin', index: ticker, amount: 10 });
+  const { market } = financed.business;
+  assert.equal(market.holdings[0][ticker], 65);
+  assert.equal(market.holdings[1][ticker], 25);
+  assert.equal(market.margins[1][ticker].shares, 10);
+  assert.equal(market.quotes[ticker].offered, 14);
+  assert.equal(market.quotes[ticker].capital, 1000);
+  assert.equal(financed.players[0].cash, 850);
+  const [founder] = portfolioEntries(market, 0);
+  assert.equal(founder.averageCost, 10);
+  assert.equal(founder.profit, 0);
+  const [buyer] = portfolioEntries(market, 1);
+  assert.equal(buyer.shares, 35);
+  assert.equal(buyer.pledged, 10);
+  assert.equal(buyer.averageCost, 354 / 35);
+  assert.ok(validBusiness(financed));
+});
+
+test('cash and stock dividends settle every three rounds before the next turn', () => {
+  let game = listedGame();
+  game.current = 1;
+  game = play(game, { type: 'buyStock', index: ticker, amount: 25 });
+  game = play(game, { type: 'openMargin', index: ticker, amount: 10 });
+  for (let i = 0; i < 2; i++) {
+    game = closeRound(game);
+    assert.equal(game.phase, 'roll');
+  }
+  game = closeRound(game);
+  assert.equal(game.round, 4);
+  assert.equal(game.phase, 'dividend');
+  assert.equal(actorId(game), 0);
+  const { market } = game.business;
+  const quote = market.quotes[ticker];
+  quote.profit = 200;
+  const capital = quote.capital;
+  const cash = play(game, { type: 'dividendCash', index: ticker });
+  assert.equal(cash.business.market.quotes[ticker].capital, capital - 100);
+  assert.equal(cash.players[0].cash - game.players[0].cash, 65);
+  assert.equal(cash.players[1].cash - game.players[1].cash, 35);
+  assert.equal(cash.phase, 'roll');
+  assert.equal(cash.business.market.quotes[ticker].nextDividend, 7);
+  assert.equal(portfolioEntries(cash.business.market, 0)[0].cashDividends, 65);
+  assert.equal(portfolioEntries(cash.business.market, 1)[0].cashDividends, 35);
+  const sold = play(cash, { type: 'sellStock', index: ticker, amount: 65 });
+  const [soldPosition] = portfolioEntries(sold.business.market, 0);
+  assert.equal(soldPosition.shares, 0);
+  assert.equal(soldPosition.averageCost, null);
+  assert.equal(soldPosition.cashDividends, 65);
+  assert.ok(validBusiness(sold));
+  assert.ok(cash.business.market.quotes.slice(0, 10).every(({ lastDividend }) => lastDividend.type === 'dividendCash'));
+
+  const stock = play(game, { type: 'dividendStock', index: ticker });
+  const after = stock.business.market.quotes[ticker];
+  assert.equal(after.capital, capital);
+  assert.ok(after.price < quote.price && after.issued > quote.issued);
+  assert.ok(Math.abs(after.price * after.issued - quote.price * quote.issued) < 1e-9);
+  assert.ok(stock.business.market.holdings[0][ticker] > market.holdings[0][ticker]);
+  assert.ok(stock.business.market.margins[1][ticker].shares > market.margins[1][ticker].shares);
+  const [buyerStock] = portfolioEntries(stock.business.market, 1);
+  assert.equal(buyerStock.stockDividends, buyerStock.shares - 35);
+  assert.equal(buyerStock.cashDividends, 0);
+  assert.equal(buyerStock.averageCost, 354 / buyerStock.shares);
+  assert.ok(validBusiness(stock));
+  assert.ok(stock.players.every(({ cash }) => Number.isInteger(cash)));
+});
+
+test('dividend deferral is limited to one period, accrues 10%, and restores mid-decision', () => {
+  let game = listedGame();
+  for (let i = 0; i < 3; i++) game = closeRound(game);
+  game.business.market.quotes[ticker].profit = 200;
+  game = play(game, { type: 'deferDividend', index: ticker });
+  assert.equal(game.business.market.quotes[ticker].arrears, 110);
+  for (let i = 0; i < 3; i++) game = closeRound(game);
+  const quote = game.business.market.quotes[ticker];
+  quote.profit = 80;
+  assert.equal(game.round, 7);
+  assert.equal(game.phase, 'dividend');
+  assert.throws(() => play(game, { type: 'deferDividend', index: ticker }), /không hợp lệ/);
+  const previous = globalThis.localStorage;
+  globalThis.localStorage = { getItem: () => JSON.stringify(game) };
+  try {
+    assert.deepEqual(restoreGame(), game);
+  } finally {
+    if (previous === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = previous;
+  }
+  const settled = play(game, { type: 'dividendCash', index: ticker });
+  assert.equal(settled.business.market.quotes[ticker].capital, quote.capital - 150);
+  assert.equal(settled.business.market.quotes[ticker].arrears, 0);
+  assert.equal(settled.business.market.quotes[ticker].nextDividend, 10);
+
+  quote.capital = 0;
+  assert.deepEqual(legalActions(game).map(({ type }) => type), ['dividendStock']);
+  assert.equal(play(game, { type: 'dividendStock', index: ticker }).phase, 'roll');
+});
+
+test('a bot founds a public company and chooses a dividend outside its board turn', async () => {
+  let game = newBusiness();
+  own(game, 1, 5);
+  game.current = 1;
+  const opening = await chooseBotAction(bot, game);
+  assert.equal(opening.companyType, 'public');
+  game = play(game, opening);
+  for (let i = 0; i < 3; i++) game = closeRound(game);
+  assert.equal(game.current, 0);
+  assert.equal(actorId(game), 1);
+  const choice = await chooseBotAction(bot, game);
+  assert.equal(choice.type, 'dividendCash');
+  assert.equal(play(game, choice).phase, 'roll');
+});
+
+test('legacy business saves keep the original quotes, holdings, margin, cash and private headquarters', () => {
+  let game = newBusiness();
+  own(game, 0, 5);
+  game = play(game, { type: 'foundCompany', index: 5 });
+  game = play(game, { type: 'buyStock', index: 0, amount: 2 });
+  game = play(game, { type: 'openMargin', index: 1, amount: 3 });
+  const savedWorth = netWorth(game, 0);
+  const { market } = game.business;
+  market.quotes = market.quotes.slice(0, 3).map(({ price, history, change }) => ({ price, history, change }));
+  market.holdings = market.holdings.map((row) => row.slice(0, 3));
+  market.margins = market.margins.map((row) => row.slice(0, 3));
+  delete market.demand;
+  delete market.portfolio;
+  delete game.business.companies[0].type;
+  delete game.business.companies[0].sector;
+
+  const previous = globalThis.localStorage;
+  let encoded = JSON.stringify(game);
+  globalThis.localStorage = { getItem: () => encoded, setItem: (_, serialized) => { encoded = serialized; } };
+  try {
+    const restored = restoreGame();
+    assert.deepEqual(restoreGame(), restored);
+    assert.equal(restored.business.companies[0].type, 'private');
+    assert.equal(restored.business.companies[0].sector, 1);
+    assert.equal(restored.business.market.quotes.length, 10);
+    assert.equal(restored.business.market.quotes[0].symbol, 'BL');
+    assert.equal(restored.business.market.holdings[0][0], 2);
+    assert.deepEqual(restored.business.market.margins[0][1], market.margins[0][1]);
+    assert.equal(netWorth(restored, 0), savedWorth);
+    assert.ok(validBusiness(restored));
+  } finally {
+    if (previous === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = previous;
+  }
+});
+
+test('portfolio uses fee-inclusive weighted cost across cash and margin and reduces it on sales', () => {
+  let game = play(newBusiness(), { type: 'buyStock', index: 0, amount: 2 });
+  Object.assign(game.business.market.quotes[0], { price: 90, history: [90] });
+  game = play(game, { type: 'openMargin', index: 0, amount: 3 });
+  const view = () => portfolioEntries(game.business.market, 0)[0];
+  const cost = 122 + 273;
+  assert.equal(view().shares, 5);
+  assert.equal(view().pledged, 3);
+  assert.equal(view().averageCost, cost / 5);
+  assert.equal(view().profit, 5 * 90 - cost);
+
+  game = play(game, { type: 'topUpMargin', index: 0, amount: 135 });
+  assert.equal(view().pledged, 0);
+  assert.equal(view().averageCost, cost / 5);
+  game = closeRound(game);
+  game = play(game, { type: 'sellStock', index: 0, amount: 2 });
+  assert.equal(view().shares, 3);
+  assert.equal(view().averageCost, cost / 5);
+  assert.equal(view().profit, 3 * (view().price - 79));
+  assert.ok(validBusiness(game));
+});
+
+test('a forced margin sale reduces the weighted cost and the number of pledged shares', () => {
+  let game = play(newBusiness(), { type: 'openMargin', index: 0, amount: 8 });
+  for (let i = 0; i < 3; i++) game = closeRound(game, () => 0.2);
+  const before = portfolioEntries(game.business.market, 0)[0];
+  const dice = [0, 0.3];
+  const afterRoll = play(game, { type: 'roll' }, () => dice.shift());
+  const after = portfolioEntries(afterRoll.business.market, 0)[0];
+  assert.ok(after.pledged < before.pledged);
+  assert.equal(after.shares, after.pledged);
+  assert.equal(after.averageCost, before.averageCost);
+  assert.ok(validBusiness(afterRoll));
+});
+
+test('an existing business save preserves open positions without inventing old cost or payouts', () => {
+  let game = play(newBusiness(), { type: 'buyStock', index: 0, amount: 2 });
+  delete game.business.market.portfolio;
+  const previous = globalThis.localStorage;
+  let encoded = JSON.stringify(game);
+  globalThis.localStorage = { getItem: () => encoded, setItem: (_, serialized) => { encoded = serialized; } };
+  try {
+    game = restoreGame();
+    assert.deepEqual(restoreGame(), game);
+    const [old] = portfolioEntries(game.business.market, 0);
+    assert.equal(old.shares, 2);
+    assert.equal(old.averageCost, null);
+    assert.equal(old.profit, null);
+    assert.equal(game.business.market.portfolioSince, 1);
+    game = play(game, { type: 'sellStock', index: 0, amount: 2 });
+    game = closeRound(game);
+    game = play(game, { type: 'buyStock', index: 0, amount: 1 });
+    const [reopened] = portfolioEntries(game.business.market, 0);
+    assert.equal(reopened.averageCost, reopened.price + orderFee(reopened.price));
+    assert.ok(validBusiness(game));
+  } finally {
+    if (previous === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = previous;
   }
 });
