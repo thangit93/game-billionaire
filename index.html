@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#102435">
+  <meta name="description" content="Phố Phường, game cờ tỷ phú Việt Nam chơi cùng 4 đến 8 bot.">
+  <title>Phố Phường — Cờ tỷ phú</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./src/styles.css">
+  <link rel="preload" href="./assets/pho-phuong-business.webp" as="image">
+  <script type="module" src="./src/ui.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="wordmark">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+        <div><strong>Phố Phường</strong><small>CỜ TỶ PHÚ</small></div>
+      </div>
+      <dl class="player-summary" aria-label="Tài sản của bạn">
+        <div>
+          <dt>Tiền mặt <span class="debt-deadline" id="my-debt-deadline" hidden></span></dt>
+          <dd id="my-cash">—</dd>
+        </div>
+        <div>
+          <dt>Tổng tài sản</dt>
+          <dd id="my-net-worth">—</dd>
+        </div>
+      </dl>
+      <nav class="top-actions" aria-label="Tùy chọn bàn chơi">
+        <button type="button" class="button button-plain" id="help" aria-label="Luật chơi"><span class="help-icon" aria-hidden="true">?</span><span class="top-label">Luật chơi</span></button>
+        <button type="button" class="button button-outline square-button" id="sound" aria-label="Bật âm thanh" aria-pressed="false"><span class="sound-icon" aria-hidden="true"></span></button>
+        <button type="button" class="button button-dark" id="new-game"><span class="plus" aria-hidden="true">+</span> Ván mới</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="shell">
+    <section class="table-heading" aria-labelledby="table-title">
+      <h1 id="table-title">Bàn cờ</h1>
+      <div class="table-meta">
+        <span class="status-pill business-mode" id="business-mode" hidden>Kinh doanh</span>
+        <span class="status-pill"><span class="round-dot"></span><span id="round-label">Vòng 1</span></span>
+        <span class="status-pill bot-count"><span aria-hidden="true">♟</span><span id="bot-count">4 bot</span></span>
+      </div>
+    </section>
+    <div class="table-layout">
+      <section class="board-section" aria-label="Bản đồ Phố Phường">
+        <div class="board-frame">
+          <div id="board" class="board" aria-label="40 ô trên bàn cờ">
+            <div class="artwork">
+              <div class="art-title" aria-hidden="true">
+                <div class="art-kicker"><span></span> CỜ TỶ PHÚ <span></span></div>
+                <div class="poster-title">Phố <em>Phường</em></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="board-key" aria-label="Các nhóm phố">
+          <div id="district-key"></div>
+          <span class="board-hint">Chạm vào ô để xem chi tiết</span>
+        </div>
+        <section class="panel construction-panel" aria-labelledby="construction-title">
+          <div class="construction-header">
+            <h2 id="construction-title">Công trình</h2>
+            <p id="building-stock" aria-label="Kho ngân hàng"></p>
+          </div>
+          <div id="building-guide" class="building-guide"></div>
+        </section>
+      </section>
+
+      <aside class="sidebar" aria-label="Điều khiển ván cờ">
+        <section id="turn" class="panel turn-panel" aria-label="Lượt chơi">
+          <p class="loading">Đang chuẩn bị bàn cờ…</p>
+        </section>
+        <div class="portfolio-actions">
+          <button id="portfolio" class="button button-outline" type="button">Danh mục tài sản</button>
+          <button id="market" class="button button-outline" type="button">Thương lượng</button>
+        </div>
+        <button id="open-business" class="button button-outline business-launch" type="button" aria-haspopup="dialog" hidden>
+          <span><strong>Tài chính</strong><small id="business-launch-note">Công ty · Vay vốn · Cổ phiếu</small></span>
+          <span aria-hidden="true">→</span>
+        </button>
+        <section class="panel roster-panel" aria-label="Thông tin ván cờ">
+          <div class="tabbar" role="tablist" aria-label="Thông tin ván cờ">
+            <button class="tab" type="button" id="roster-tab" role="tab" aria-selected="true" aria-controls="roster">
+              Xếp hạng <span id="player-count" class="tab-count">5</span>
+            </button>
+            <button class="tab" type="button" id="log-tab" role="tab" aria-selected="false" aria-controls="game-log" tabindex="-1">
+              Nhật ký <span id="log-dot" class="log-dot" hidden></span>
+            </button>
+          </div>
+          <div id="roster" role="tabpanel" aria-labelledby="roster-tab"></div>
+          <div id="game-log" role="tabpanel" aria-labelledby="log-tab" hidden></div>
+        </section>
+        <div class="sidebar-foot">
+          <button type="button" class="speed-button" id="speed" aria-label="Đổi tốc độ bot">Tốc độ bot <strong id="speed-value">1×</strong></button>
+          <span class="engine-label" id="engine-status"><i></i> WebAssembly</span>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <dialog id="settings" class="dialog" aria-labelledby="setup-title">
+    <form id="setup">
+      <div class="dialog-title">
+        <div><h2 id="setup-title">Ván mới</h2></div>
+        <button type="button" class="dialog-close" data-close aria-label="Đóng">×</button>
+      </div>
+      <fieldset>
+        <legend>Chế độ</legend>
+        <div class="option-set" id="mode-options"></div>
+        <p class="field-note" id="mode-note"></p>
+      </fieldset>
+      <fieldset>
+        <legend>Số bot</legend>
+        <div class="option-set" id="bot-options"></div>
+        <p class="field-note" id="setup-total"></p>
+      </fieldset>
+      <p id="replace-note" class="field-note replace-note" hidden>Ván mới sẽ thay thế ván đang chơi.</p>
+      <div class="dialog-actions"><button type="button" class="button button-outline" data-close>Hủy</button><button class="button button-dark" type="submit">Bắt đầu ván</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="rules" class="dialog" aria-labelledby="rules-title">
+    <div class="dialog-title">
+      <div><h2 id="rules-title">Luật chơi</h2></div>
+      <button type="button" class="dialog-close" data-close aria-label="Đóng">×</button>
+    </div>
+    <ol class="rules-list">
+      <li><strong>Tung xúc xắc.</strong> Mỗi người có 1.500 xu. Ai tung cao nhất đi trước. Qua hoặc đáp ô Xuất phát nhận 200 xu. Tung đôi được tung tiếp. Ba lần tung đôi liên tiếp đưa bạn vào tù.</li>
+      <li><strong>Mua hoặc đấu giá.</strong> Khi đáp xuống tài sản trống, bạn có thể mua theo giá niêm yết. Nếu từ chối hoặc thiếu tiền, ngân hàng mở đấu giá từ 10 xu cho mọi người còn trong ván.</li>
+      <li><strong>Thu tiền thuê.</strong> Game tự thu tiền thuê khi bạn đến tài sản của đối thủ. Bộ màu đầy đủ nhân đôi tiền thuê đất trống. Ga thu 25, 50, 100 hoặc 200 xu theo số ga cùng chủ. Tiện ích thu 4 hoặc 10 lần tổng xúc xắc.</li>
+      <li><strong>Xây đều cả bộ màu.</strong> Đất phải thuộc cùng chủ và cả bộ không được thế chấp. Xây từ một đến bốn nhà trên mỗi ô. Khi cả bộ đủ bốn nhà, đổi bốn nhà trên một ô thành một khách sạn. Ngân hàng có 32 nhà và 12 khách sạn.</li>
+      <li><strong>Quản lý vốn.</strong> Bán công trình theo cấp cao nhất của bộ với nửa giá xây. Bán hết công trình trong bộ trước khi thế chấp hoặc trao đổi đất. Tài sản thế chấp ngừng thu tiền thuê và có thể chuộc lại với phí 10%.</li>
+      <li><strong>Công viên, thẻ và tù.</strong> Công viên là ô nghỉ. Mỗi lần rút thẻ, thực hiện nội dung rồi trả thẻ xuống cuối bộ. Giữ thẻ ra tù tới khi dùng. Bạn có thể nộp 50 xu, dùng thẻ hoặc thử tung đôi tối đa ba lượt để ra tù.</li>
+      <li><strong>Thanh toán nợ và thắng ván.</strong> Khi thiếu tiền, có thể huy động vốn hoặc khất tối đa 3 vòng. Ngân hàng ứng phần thiếu và ghi số dư âm. Tiền nhận sau đó tự bù nợ. Khi đến hạn, người chưa huy động đủ sẽ phá sản. Người trụ lại cuối cùng thắng.</li>
+    </ol>
+    <section class="business-rules" id="business-rules" hidden aria-label="Luật chế độ Kinh doanh">
+      <h3>Chế độ Kinh doanh</h3>
+      <p>Mở <strong>Tài chính</strong> để đặt trụ sở trên tài sản chưa thế chấp, vay vốn hoặc giao dịch cổ phiếu.</p>
+      <p>Ngân hàng chốt doanh thu, giá cổ phiếu và lãi cuối vòng. Đặt tối đa hai lệnh trước lần tung đầu tiên của lượt.</p>
+      <p>Ký quỹ dùng vốn vay tối đa 50% giá trị lệnh, tính lãi 2% mỗi vòng. Khi tỷ lệ vốn xuống dưới 35%, bổ sung vốn hoặc bán bớt trước lần tung kế tiếp.</p>
+    </section>
+    <div class="dialog-actions"><button type="button" class="button button-dark" data-close>Đã hiểu</button></div>
+  </dialog>
+
+  <dialog id="details" class="dialog" aria-labelledby="details-title"></dialog>
+  <dialog id="business-dashboard" class="dialog business-dialog" aria-labelledby="business-title">
+    <div class="dialog-title">
+      <h2 id="business-title">Tài chính</h2>
+      <button type="button" class="dialog-close" data-close aria-label="Đóng">×</button>
+    </div>
+    <p class="business-feedback" id="business-feedback" role="status" hidden></p>
+    <div id="business-content"></div>
+  </dialog>
+  <p id="announcement" class="sr-only" role="status" aria-live="polite"></p>
+  <noscript>Vui lòng bật JavaScript để chơi Phố Phường.</noscript>
+</body>
+</html>
