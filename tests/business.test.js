@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { BOARD } from '../src/board.js';
 import {
-  actorId, createGame, financeActions, legalActions, netWorth, play, rentAt, tradeable,
+  actorId, createGame, financeActions, legalActions, netWorth, play, rentAt, tradeable, tradeRestriction,
 } from '../src/game.js';
 import { chooseBotAction, createRuleBasedBot } from '../src/bot.js';
 import { validBusiness } from '../src/business.js';
@@ -37,6 +37,7 @@ test('business is opt-in and headquarters require a clean title', () => {
   assert.equal(company.players[0].cash, 1250);
   assert.deepEqual(company.business.companies[0], { site: 1, type: 'private', sector: 0, level: 1, openedRound: 1, visits: 0, lastResult: null });
   assert.ok(!tradeable(company, 0).includes(1));
+  assert.equal(tradeRestriction(company, 1), 'Đang là trụ sở công ty');
   assert.ok(!financeActions(company, 0).some(({ type, index }) => type === 'mortgage' && index === 1));
 });
 
@@ -71,6 +72,7 @@ test('loans preserve rent, block duplicate collateral and add interest and matur
   assert.ok(!legalActions(game).some(({ type, index }) => type === 'borrow' && index === 5));
   assert.ok(!financeActions(game, 0).some(({ type, index }) => type === 'mortgage' && index === 5));
   assert.ok(!tradeable(game, 0).includes(5));
+  assert.equal(tradeRestriction(game, 5), 'Đang bảo đảm khoản vay');
   game = play(game, { type: 'repayLoan', index: 5, amount: 20 });
   assert.equal(game.business.loans[0][0].principal, 60);
   for (let i = 0; i < 5; i++) game = closeRound(game);
@@ -78,6 +80,7 @@ test('loans preserve rent, block duplicate collateral and add interest and matur
   assert.equal(game.players[0].cash, 1490);
   assert.deepEqual(game.business.loans[0], []);
   assert.ok(tradeable(game, 0).includes(5));
+  assert.equal(tradeRestriction(game, 5), '');
 });
 
 test('a principal shortfall can be financed before the upcoming turn resumes', () => {
@@ -280,14 +283,18 @@ test('company type and sector are independent of headquarters and IPO requires 1
 test('other players can buy listed shares, including on margin, without changing company capital', () => {
   const game = listedGame();
   game.current = 1;
-  assert.throws(() => play(game, { type: 'buyStock', index: ticker, amount: 50 }), /không hợp lệ/);
+  for (const type of ['buyStock', 'openMargin']) {
+    assert.equal(legalActions(game).find((action) => action.type === type && action.index === ticker).max, 100);
+    assert.throws(() => play(game, { type, index: ticker, amount: 101 }), /không hợp lệ/);
+  }
   const bought = play(game, { type: 'buyStock', index: ticker, amount: 25 });
   const financed = play(bought, { type: 'openMargin', index: ticker, amount: 10 });
   const { market } = financed.business;
   assert.equal(market.holdings[0][ticker], 65);
   assert.equal(market.holdings[1][ticker], 25);
   assert.equal(market.margins[1][ticker].shares, 10);
-  assert.equal(market.quotes[ticker].offered, 14);
+  assert.equal(market.quotes[ticker].available, 0);
+  assert.equal(market.quotes[ticker].issued, 100);
   assert.equal(market.quotes[ticker].capital, 1000);
   assert.equal(financed.players[0].cash, 850);
   const [founder] = portfolioEntries(market, 0);
@@ -298,6 +305,34 @@ test('other players can buy listed shares, including on margin, without changing
   assert.equal(buyer.pledged, 10);
   assert.equal(buyer.averageCost, 354 / 35);
   assert.ok(validBusiness(financed));
+});
+
+test('a founder sale funds their cash and the last available shares exhaust the purchase limit', () => {
+  const listed = listedGame();
+  const partialSale = play(listed, { type: 'sellStock', index: ticker, amount: 7 });
+  const game = play({ ...partialSale, phase: 'end' }, { type: 'end' }, rng);
+  const { market } = game.business;
+  const founderCash = game.players[0].cash;
+  const quote = market.quotes[ticker];
+  quote.price = 10.25;
+  quote.history[quote.history.length - 1] = quote.price;
+  // Old saves can retain the original offer size, which no longer restricts transfers.
+  quote.offered = 49;
+  const limit = legalActions(game).find(({ type, index }) => type === 'buyStock' && index === ticker).max;
+  assert.equal(limit, 93);
+  assert.throws(() => play(game, { type: 'buyStock', index: ticker, amount: 94 }), /không hợp lệ/);
+
+  const bought = play(game, { type: 'buyStock', index: ticker, amount: 93 });
+  const after = bought.business.market;
+  assert.equal(after.holdings[0][ticker], 0);
+  assert.equal(after.holdings[1][ticker], 93);
+  assert.equal(bought.players[0].cash, founderCash + 954);
+  assert.equal(game.players[1].cash - bought.players[1].cash, 964);
+  assert.equal(after.quotes[ticker].available, 7);
+  assert.equal(after.quotes[ticker].capital, 1000);
+  assert.ok(!legalActions(bought).some(({ type, index }) =>
+    index === ticker && (type === 'buyStock' || type === 'openMargin')));
+  assert.ok(validBusiness(bought));
 });
 
 test('cash and stock dividends settle every three rounds before the next turn', () => {

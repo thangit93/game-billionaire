@@ -575,8 +575,14 @@ export function manage(game, id, action) {
   return updated;
 }
 
-export const tradeable = (game, id) => assetsOf(game, id).filter((index) =>
-  !hasDevelopments(game, index) && !titleCommitment(game, index));
+export function tradeRestriction(game, index) {
+  const commitment = titleCommitment(game, index);
+  if (commitment) return commitment;
+  if (!hasDevelopments(game, index)) return '';
+  return game.deeds[index]?.level ? 'Đang có công trình' : 'Bộ màu còn công trình';
+}
+
+export const tradeable = (game, id) => assetsOf(game, id).filter((index) => !tradeRestriction(game, index));
 
 export function trade(game, proposal) {
   const updated = structuredClone(game);

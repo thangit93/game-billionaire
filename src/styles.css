@@ -577,10 +577,13 @@ kbd { border: 1px solid #ffffff42; background: #ffffff1c; border-radius: 5px; li
 .detail-copy { margin-top: 11px; }
 .asset-actions { justify-content: flex-start; flex-wrap: wrap; }
 .trade-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
-.dialog fieldset.trade-side { border: 1px solid var(--line); border-radius: 9px; padding: 6px 9px 9px; margin: 0; }
+.dialog fieldset.trade-side { min-inline-size: 0; border: 1px solid var(--line); border-radius: 9px; padding: 6px 9px 9px; margin: 0; }
 .trade-options { display: grid; gap: 6px; margin-top: 8px; }
 .trade-options label { font-size: 11px; display: flex; align-items: center; gap: 5px; }
-.trade-options input { margin: 0; accent-color: var(--navy); }
+.trade-options input { margin: 0; flex-shrink: 0; accent-color: var(--navy); }
+.trade-options .trade-asset { align-items: flex-start; min-height: 28px; padding-block: 4px; }
+.trade-asset input { margin-top: 2px; }
+.trade-asset small { display: block; margin-top: 2px; color: var(--muted); font-size: 10px; }
 
 @media (max-width: 1000px) {
   .tile .full-name { display: none; }

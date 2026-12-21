@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { BOARD, DECKS, JAIL, BANK_HOUSES, BANK_HOTELS } from '../src/board.js';
 import {
-  actorId, createGame, districts, financeActions, legalActions, manage, play, rentAt, standings, stock, trade,
+  actorId, createGame, districts, financeActions, legalActions, manage, play, rentAt, standings, stock, trade, tradeRestriction,
 } from '../src/game.js';
 import { chooseBotAction, createRuleBasedBot } from '../src/bot.js';
 import { compileRisk } from '../src/risk.js';
@@ -284,7 +284,10 @@ test('trading transfers cash and property atomically and rejects improved color 
   assert.equal(moved.players[0].cash, 1480);
   assert.equal(moved.players[1].cash, 1520);
   own(game, 1, districts.old, [1, 0, 0]);
+  assert.equal(tradeRestriction(game, 1), 'Đang có công trình');
+  assert.equal(tradeRestriction(game, 2), 'Bộ màu còn công trình');
   assert.throws(() => trade(game, proposal), /không hợp lệ/);
+  assert.throws(() => trade(game, { ...proposal, take: { ...take, assets: [2] } }), /không hợp lệ/);
 });
 
 test('WebAssembly matches an independent enumeration of projected exposure on 40 spaces', () => {

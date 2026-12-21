@@ -1,7 +1,7 @@
 import { BOARD, DISTRICTS, PEOPLE, BAIL, GO_BONUS, LEVEL_LABELS, MAX_LEVEL } from './board.js';
 import {
   actorId, createGame, play, legalActions, rentAt, buildCost, assetsOf, netWorth, standings, stock,
-  districts, financeActions, manage, mortgageValue, redemptionCost, tradeable, trade,
+  districts, financeActions, manage, mortgageValue, redemptionCost, tradeable, tradeRestriction, trade,
 } from './game.js';
 import { chooseBotAction, createRuleBasedBot } from './bot.js';
 import { COMPANY_COSTS, COMPANY_TYPES, businessActions, companyFormation, titleCommitment } from './business.js';
@@ -553,7 +553,7 @@ businessDialog.addEventListener('input', (event) => {
     form.querySelector('[type="submit"]').disabled = !formation;
     const capital = listed ? action.shares * action.issuePrice : COMPANY_COSTS[0];
     byId('company-formation-estimate').textContent = !Number.isFinite(capital) ? 'Nhập số cổ phiếu và giá phát hành.' :
-      `Vốn thành lập ${money(capital)}.${formation ? (listed ? ` Chào bán ${Math.floor(action.shares * 0.49)} cổ phiếu khi lên sàn.` : '') :
+      `Vốn thành lập ${money(capital)}.${formation ? (listed ? ` Bạn nắm giữ ${action.shares} cổ phiếu khi lên sàn. Người chơi khác có thể mua trực tiếp từ bạn.` : '') :
         capital > game.players[0].cash ? ` Thiếu ${money(capital - game.players[0].cash)} tiền mặt.` : ' Kiểm tra số cổ phiếu và giá phát hành.'}`;
     return;
   }
@@ -825,18 +825,29 @@ function inspectPlayer(id) {
 
 function tradeFields(id, side, legend) {
   const player = game.players[id];
-  const holdings = tradeable(game, id);
+  const assets = assetsOf(game, id);
   return `<fieldset class="trade-side"><legend>${legend}</legend>
     <label class="trade-cash"><span>Tiền mặt</span><input type="number" name="${side}-cash" min="0" max="${availableCash(player)}" value="0" required></label>
-    <div class="trade-options">${holdings.map((index) => `<label><input type="checkbox" name="${side}-asset" value="${index}">
-      ${BOARD[index].name}${game.deeds[index].mortgaged ? ' · Thế chấp' : ''}</label>`).join('')}
-    ${player.cards.map((type) => `<label><input type="checkbox" name="${side}-card" value="${type}"> Thẻ ra tù · ${type === 'fund' ? 'Quỹ phố' : 'Cơ hội'}</label>`).join('')}</div></fieldset>`;
+    <div class="trade-options">${assets.map((index) => {
+      const restriction = tradeRestriction(game, index);
+      const note = restriction || (game.deeds[index].mortgaged ? 'Đang thế chấp' : '');
+      return `<label class="trade-asset">
+        <input type="checkbox" name="${side}-asset" value="${index}"${restriction ? ' disabled' : ''}>
+        <span>${BOARD[index].name}${note ? `<small>${note}</small>` : ''}</span></label>`;
+    }).join('')}
+    ${player.cards.map((type) => `<label><input type="checkbox" name="${side}-card" value="${type}"> Thẻ ra tù · ${type === 'fund' ? 'Quỹ phố' : 'Cơ hội'}</label>`).join('')}
+    ${assets.length || player.cards.length ? '' : '<p class="field-note">Chưa có bất động sản hoặc thẻ.</p>'}
+    </div></fieldset>`;
 }
 
 function showTrade(id) {
   if (id === undefined) {
-    detail('Thương lượng', '', `<ul class="asset-list">${game.players.filter((p) => p.id && !p.out).map((p) =>
-      `<li><button type="button" data-trade-with="${p.id}"><span>${PEOPLE[p.id].name}</span><strong>${assetsOf(game, p.id).length} tài sản</strong></button></li>`).join('')}</ul>`);
+    detail('Thương lượng', '', `<ul class="asset-list">${game.players.filter((p) => p.id && !p.out).map((p) => {
+      const total = assetsOf(game, p.id).length;
+      const eligible = tradeable(game, p.id).length;
+      const label = eligible === total ? `${total} tài sản` : `${eligible}/${total} có thể trao đổi`;
+      return `<li><button type="button" data-trade-with="${p.id}"><span>${PEOPLE[p.id].name}</span><strong>${label}</strong></button></li>`;
+    }).join('')}</ul>`);
     return;
   }
   detail(`Thương lượng với ${PEOPLE[id].name}`, '', `<form id="trade-form" data-partner="${id}">
