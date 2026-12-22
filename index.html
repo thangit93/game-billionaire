@@ -31,7 +31,7 @@
       <nav class="top-actions" aria-label="Tùy chọn bàn chơi">
         <button type="button" class="button button-plain" id="help" aria-label="Luật chơi"><span class="help-icon" aria-hidden="true">?</span><span class="top-label">Luật chơi</span></button>
         <button type="button" class="button button-outline square-button" id="sound" aria-label="Bật âm thanh" aria-pressed="false"><span class="sound-icon" aria-hidden="true"></span></button>
-        <button type="button" class="button button-dark" id="new-game"><span class="plus" aria-hidden="true">+</span> Ván mới</button>
+        <button type="button" class="button button-dark" id="new-game" aria-label="Ván mới"><span class="plus" aria-hidden="true">+</span><span class="top-label">Ván mới</span></button>
       </nav>
     </div>
   </header>
@@ -60,6 +60,10 @@
         <div class="board-key" aria-label="Các nhóm phố">
           <div id="district-key"></div>
           <span class="board-hint">Chạm vào ô để xem chi tiết</span>
+        </div>
+        <div class="info-actions">
+          <button type="button" class="button button-outline" data-sheet="roster-panel" aria-haspopup="dialog">Xếp hạng</button>
+          <button type="button" class="button button-outline" data-sheet="construction-panel" aria-haspopup="dialog">Công trình</button>
         </div>
         <section class="panel construction-panel" aria-labelledby="construction-title">
           <div class="construction-header">

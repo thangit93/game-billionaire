@@ -1088,3 +1088,27 @@ saveGame(game);
 renderPreferences();
 render();
 startEngine();
+
+// Mobile: xếp hạng và công trình mở dạng bảng trượt, không cần cuộn trang.
+{
+  const backdrop = document.createElement('div');
+  backdrop.className = 'sheet-backdrop';
+  document.body.append(backdrop);
+  const sheets = ['roster-panel', 'construction-panel'].map((cls) => document.querySelector('.' + cls));
+  const close = () => { sheets.forEach((s) => s?.classList.remove('sheet-open')); backdrop.classList.remove('on'); };
+  sheets.forEach((panel) => {
+    if (!panel) return;
+    const x = document.createElement('button');
+    x.type = 'button'; x.className = 'sheet-close'; x.setAttribute('aria-label', 'Đóng'); x.textContent = '×';
+    x.addEventListener('click', close);
+    panel.prepend(x);
+  });
+  document.querySelectorAll('[data-sheet]').forEach((btn) => btn.addEventListener('click', () => {
+    close();
+    document.querySelector('.' + btn.dataset.sheet)?.classList.add('sheet-open');
+    backdrop.classList.add('on');
+  }));
+  backdrop.addEventListener('click', close);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+  matchMedia('(min-width: 691px)').addEventListener('change', close);
+}
