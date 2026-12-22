@@ -1,7 +1,7 @@
 import { BOARD } from './board.js';
 import { debtShortfall } from './debt.js';
 import { COMPANY_COSTS, IPO_MIN_CAPITAL, loanInterest, sectorOf } from './business.js';
-import { dividendAmount } from './dividends.js';
+import { dividendTerms } from './dividends.js';
 import { marginInfo, sharesToCure, stockProceeds } from './market.js';
 
 function sellForCash(market, id, option, needed) {
@@ -60,8 +60,9 @@ export function chooseBusinessAction(game, player, actions, reserve) {
     const cash = options.find(({ type }) => type === 'dividendCash');
     const stock = options.find(({ type }) => type === 'dividendStock');
     const defer = options.find(({ type }) => type === 'deferDividend');
-    if (cash && (quote.capital - dividendAmount(quote) >= COMPANY_COSTS[1] || player.cash < reserve)) return cash;
-    return quote.profit < 20 && quote.capital < COMPANY_COSTS[1] ? (defer ?? stock) : stock;
+    if (cash && (quote.capital - dividendTerms(quote).cash >= COMPANY_COSTS[1] || player.cash < reserve)) return cash;
+    if (defer && quote.profit < 20 && quote.capital < COMPANY_COSTS[1]) return defer;
+    return stock ?? options[0];
   }
 
   if (game.phase === 'debt') {

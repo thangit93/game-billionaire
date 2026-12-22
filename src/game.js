@@ -488,9 +488,11 @@ function nextTurn(game, random) {
   if (game.round !== previousRound) {
     const due = game.players.filter((player) => !player.out && player.overdraftUntil <= game.round)
       .map(({ id }) => ({ type: 'overdraftDue', payer: id }));
-    const payments = game.business ? closeBusinessRound(game, random, (text, kind, id) => addLog(game, text, kind, id)) : [];
-    if (due.length || payments.length) {
-      game.queue.push(...due, ...payments, { type: 'startTurn' });
+    const { dividends, payments } = game.business ?
+      closeBusinessRound(game, random, (text, kind, id) => addLog(game, text, kind, id)) :
+      { dividends: [], payments: [] };
+    if (dividends.length || due.length || payments.length) {
+      game.queue.push(...dividends, ...due, ...payments, { type: 'startTurn' });
       game.phase = 'end';
     }
   }

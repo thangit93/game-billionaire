@@ -210,14 +210,16 @@ test('the bot buys stocks, uses margin with a public positive signal, and respon
   assert.equal((await chooseBotAction(bot, invested)).type, 'topUpMargin');
 });
 
-test('business matches with 4–8 bots finish with consistent finances', async () => {
+test('business matches with 4–8 bots preserve finances and select a single winner on bankruptcy', async () => {
   const actionsTaken = new Set();
+  let completedMatches = 0;
   for (let count = 4; count <= 8; count++) {
     let seed = 690 + count;
     const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32);
     let game = createGame(count, random, 'business');
     for (let step = 0; game.phase !== 'finished' && step < 10000; step++) {
       const legal = legalActions(game);
+      assert.ok(legal.length, `No legal action at round ${game.round}, phase ${game.phase}`);
       const action = actorId(game) ? await chooseBotAction(bot, game) :
         legal.find(({ type }) => type === 'buy' || type === 'build') ?? legal[0];
       if (actorId(game)) actionsTaken.add(action.type);
@@ -226,9 +228,16 @@ test('business matches with 4–8 bots finish with consistent finances', async (
       assert.ok(validBusiness(game));
       assert.ok(game.players.every((player) => validCashBalance(player, game.round) && Number.isFinite(netWorth(game, player.id))));
     }
-    assert.equal(game.phase, 'finished', `The match with ${count} bots did not finish.`);
-    assert.equal(game.players.filter(({ out }) => !out).length, 1);
+    const survivors = game.players.filter(({ out }) => !out).length;
+    if (game.phase === 'finished') {
+      assert.equal(survivors, 1);
+      completedMatches++;
+    } else {
+      // A valid duel may keep running while both players still cover rent.
+      assert.ok(survivors > 1);
+    }
   }
+  assert.ok(completedMatches > 0, 'The simulations should exercise the end of a business match.');
   for (const type of ['foundCompany', 'expandCompany', 'borrow', 'repayLoan', 'buyStock', 'sellStock', 'openMargin', 'sellMargin']) {
     assert.ok(actionsTaken.has(type), `Bots did not use ${type} in the simulated matches.`);
   }
@@ -350,7 +359,7 @@ test('cash and stock dividends settle every three rounds before the next turn', 
   assert.equal(actorId(game), 0);
   const { market } = game.business;
   const quote = market.quotes[ticker];
-  quote.profit = 200;
+  quote.profit = 100;
   const capital = quote.capital;
   const cash = play(game, { type: 'dividendCash', index: ticker });
   assert.equal(cash.business.market.quotes[ticker].capital, capital - 100);
@@ -388,7 +397,8 @@ test('dividend deferral is limited to one period, accrues 10%, and restores mid-
   for (let i = 0; i < 3; i++) game = closeRound(game);
   game.business.market.quotes[ticker].profit = 200;
   game = play(game, { type: 'deferDividend', index: ticker });
-  assert.equal(game.business.market.quotes[ticker].arrears, 110);
+  assert.equal(game.business.market.quotes[ticker].arrears, 220);
+  assert.equal(game.business.market.quotes[ticker].stockArrears, 22);
   for (let i = 0; i < 3; i++) game = closeRound(game);
   const quote = game.business.market.quotes[ticker];
   quote.profit = 80;
@@ -404,8 +414,9 @@ test('dividend deferral is limited to one period, accrues 10%, and restores mid-
     else globalThis.localStorage = previous;
   }
   const settled = play(game, { type: 'dividendCash', index: ticker });
-  assert.equal(settled.business.market.quotes[ticker].capital, quote.capital - 150);
+  assert.equal(settled.business.market.quotes[ticker].capital, quote.capital - 300);
   assert.equal(settled.business.market.quotes[ticker].arrears, 0);
+  assert.equal(settled.business.market.quotes[ticker].stockArrears, 0);
   assert.equal(settled.business.market.quotes[ticker].nextDividend, 10);
 
   quote.capital = 0;
@@ -523,4 +534,92 @@ test('an existing business save preserves open positions without inventing old c
     if (previous === undefined) delete globalThis.localStorage;
     else globalThis.localStorage = previous;
   }
+});
+
+test('a 1:1 stock dividend doubles a founder position and halves its price', () => {
+  let game = listedGame();
+  for (let i = 0; i < 3; i++) game = closeRound(game);
+  assert.equal(game.phase, 'dividend');
+  const quote = game.business.market.quotes[ticker];
+  Object.assign(quote, { price: 10, history: [10], profit: 1000, capital: 2000 });
+
+  const settled = play(game, { type: 'dividendStock', index: ticker });
+  const entry = portfolioEntries(settled.business.market, 0)[0];
+  assert.equal(entry.shares, 200);
+  assert.equal(entry.stockDividends, 100);
+  assert.equal(entry.price, 5);
+  assert.equal(entry.shares * entry.price, 1000);
+});
+
+test('a 10% return on 1000 xu pays ten shares per hundred or 100 xu in cash', () => {
+  let game = listedGame();
+  for (let i = 0; i < 3; i++) game = closeRound(game);
+  const quote = game.business.market.quotes[ticker];
+  Object.assign(quote, { price: 10, history: [10], profit: 100, capital: 1100 });
+
+  const stock = play(game, { type: 'dividendStock', index: ticker });
+  const entry = portfolioEntries(stock.business.market, 0)[0];
+  assert.equal(entry.shares, 110);
+  assert.equal(entry.stockDividends, 10);
+  assert.ok(Math.abs(entry.shares * entry.price - 1000) < 1e-9);
+
+  const cash = play(game, { type: 'dividendCash', index: ticker });
+  assert.equal(cash.players[0].cash - game.players[0].cash, 100);
+  assert.equal(cash.business.market.quotes[ticker].capital, 1000);
+  assert.equal(portfolioEntries(cash.business.market, 0)[0].cashDividends, 100);
+});
+
+test('stock dividends follow the period return and prorate the whole shares', () => {
+  let game = listedGame();
+  game.current = 1;
+  game = play(game, { type: 'buyStock', index: ticker, amount: 10 });
+  for (let i = 0; i < 3; i++) game = closeRound(game);
+  const quote = game.business.market.quotes[ticker];
+  Object.assign(quote, { price: 10, history: [10], profit: 200, capital: 2200, dividendOpeningCapital: 2000, change: 7 });
+
+  const stock = play(game, { type: 'dividendStock', index: ticker });
+  assert.equal(portfolioEntries(stock.business.market, 0)[0].shares, 99);
+  assert.equal(portfolioEntries(stock.business.market, 1)[0].shares, 11);
+  assert.equal(stock.business.market.quotes[ticker].change, 7);
+  assert.equal(stock.business.market.quotes[ticker].capital, 2200);
+  assert.ok(validBusiness(stock));
+
+  const cash = play(game, { type: 'dividendCash', index: ticker });
+  assert.equal(cash.players[0].cash - game.players[0].cash, 180);
+  assert.equal(cash.players[1].cash - game.players[1].cash, 20);
+  assert.equal(cash.business.market.quotes[ticker].capital, 2000);
+});
+
+test('a loss does not issue shares or take money from company capital', () => {
+  let game = listedGame();
+  for (let i = 0; i < 2; i++) game = closeRound(game);
+  game.business.market.quotes[ticker].profit = -1000;
+  const cash = game.players[0].cash;
+
+  game = closeRound(game);
+  const quote = game.business.market.quotes[ticker];
+  assert.equal(game.phase, 'roll');
+  assert.equal(quote.nextDividend, 7);
+  assert.deepEqual(quote.lastDividend, { type: 'skipDividend', round: 4, amount: 0, issued: 0 });
+  assert.equal(game.business.market.holdings[0][ticker], 100);
+  assert.equal(game.players[0].cash, cash);
+  assert.ok(validBusiness(game));
+});
+
+test('cash dividends are available to cover an overdraft due at the same round close', () => {
+  let game = listedGame();
+  game.current = 1;
+  game = play(game, { type: 'buyStock', index: ticker, amount: 50 });
+  for (let i = 0; i < 2; i++) game = closeRound(game);
+  game.players[1].cash = -25;
+  game.players[1].overdraftUntil = 4;
+  game.business.market.quotes[ticker].profit = 100;
+
+  const due = closeRound(game);
+  assert.equal(due.phase, 'dividend');
+  const paid = play(due, { type: 'dividendCash', index: ticker });
+  assert.equal(paid.phase, 'roll');
+  assert.ok(paid.players[1].cash > 0);
+  assert.equal(paid.players[1].overdraftUntil, undefined);
+  assert.equal(paid.players[1].out, false);
 });

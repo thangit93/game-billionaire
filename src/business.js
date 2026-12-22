@@ -216,7 +216,7 @@ export function closeBusinessRound(game, random, log) {
     }
     if (quote.nextDividend === game.round) dividends.push({ type: 'dividend', ticker });
   }
-  return [...dividends, ...payments];
+  return { dividends, payments };
 }
 
 export function releaseCollateral(game, id, site) {

@@ -6,8 +6,8 @@ import {
 import { chooseBotAction, createRuleBasedBot } from './bot.js';
 import { COMPANY_COSTS, COMPANY_TYPES, businessActions, companyFormation, titleCommitment } from './business.js';
 import { BUSINESS_TABS, businessDashboard, businessOrderPreview } from './business-ui.js';
-import { DIVIDEND_LABELS, deferredAmount, dividendAmount } from './dividends.js';
-import { DIVIDEND_PERIOD, SECTORS, marginInfo } from './market.js';
+import { DIVIDEND_LABELS, dividendPreview } from './dividends.js';
+import { SECTORS, marginInfo } from './market.js';
 import { loadRisk } from './risk.js';
 import { canAnimate, diceTray, movePawn, revealConstruction, tossDice } from './motion.js';
 import { restoreGame, saveGame, restoreSettings, saveSettings } from './storage.js';
@@ -311,16 +311,21 @@ function renderTurn() {
       ${player.overdraftUntil === undefined ? '' : `<small>Hạn khất nợ · Vòng ${player.overdraftUntil}</small>`}</div>`;
   }
   if (phase === 'dividend') {
-    const quote = game.business.market.quotes[game.dividend];
-    const due = dividendAmount(quote);
+    const { market } = game.business;
+    const quote = market.quotes[game.dividend];
+    const { cash, shares, price, profitRate, stockArrears, personalCash, personalShares } =
+      dividendPreview(market, game.dividend, 0);
     title = `Cổ tức · ${quote.symbol}`;
     notice = `${quote.name} · Vòng ${game.round}`;
-    center = `<div class="finance-summary debt-summary"><span>Cổ tức đến hạn</span><strong>${money(due)}</strong>
-      <small>Vốn công ty ${money(quote.capital)} · ${quote.issued} cổ phiếu lưu hành</small>
-      ${quote.arrears ? `<small>Phải trả kỳ này · Khoản chuyển tiếp đã gồm lãi ${money(quote.arrears)}</small>` :
-        `<small>Hoãn đến vòng ${quote.nextDividend + DIVIDEND_PERIOD} sẽ chuyển tiếp ${money(deferredAmount(due))}.</small>`}
-      <small>${quote.capital >= due ? 'Trả tiền mặt từ vốn công ty.' : 'Vốn công ty chưa đủ trả tiền mặt.'}
-        Trả bằng cổ phiếu làm tăng số cổ nắm giữ và giảm giá tham chiếu.</small></div>`;
+    const rate = profitRate.toLocaleString('vi-VN', { style: 'percent', maximumFractionDigits: 2 });
+    center = `<div class="finance-summary debt-summary"><span>Lợi nhuận kỳ ${money(quote.profit)} · Tỷ suất ${rate}</span>
+      ${cash || shares ? `<strong>${money(cash)} hoặc ${integer.format(shares)} cổ mới</strong>
+        <small>${quote.capital >= cash ? `Trả tiền mặt · Bạn nhận ${money(personalCash)}` :
+          `Vốn công ty ${money(quote.capital)} chưa đủ trả tiền mặt`}</small>
+        <small>Trả cổ phiếu · Bạn nhận ${integer.format(personalShares)} cổ · Giá ${money(quote.price)} → ${money(price)}</small>
+        ${quote.arrears || stockArrears ? `<small>Phải trả kỳ này · Đã gồm khoản hoãn và lãi (${money(quote.arrears)} hoặc ${integer.format(stockArrears)} cổ)</small>` :
+          '<small>Có thể hoãn một kỳ, cộng 10% vào mức chi trả kỳ sau.</small>'}` :
+        '<strong>Kỳ này không phát sinh cổ tức</strong>'}</div>`;
   }
   if (isHuman && engineState === 'ready') {
     if (phase === 'roll') {

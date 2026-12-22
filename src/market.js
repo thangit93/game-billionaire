@@ -39,7 +39,8 @@ const MARKET_COMPANIES = [
 function quoteFor({ name, symbol, sector, price, round, owner = null, issued = INITIAL_SHARES, available = issued }) {
   return {
     name, symbol, sector, owner, issued, available,
-    capital: issued * price, profit: 0, arrears: 0, nextDividend: round + DIVIDEND_PERIOD, lastDividend: null,
+    capital: issued * price, dividendOpeningCapital: issued * price, profit: 0,
+    arrears: 0, stockArrears: 0, nextDividend: round + DIVIDEND_PERIOD, lastDividend: null,
     price, change: 0, history: [price],
   };
 }
@@ -392,9 +393,11 @@ export function validMarket(game) {
       !between(quote.sector, 0, SECTORS.length - 1) ||
       !between(quote.issued, INITIAL_SHARES, Number.MAX_SAFE_INTEGER) ||
       !Number.isSafeInteger(quote.profit) || ![quote.available, quote.capital, quote.arrears].every(nonnegative) ||
+      (quote.stockArrears !== undefined && !nonnegative(quote.stockArrears)) ||
+      (quote.dividendOpeningCapital !== undefined && !between(quote.dividendOpeningCapital, 1, Number.MAX_SAFE_INTEGER)) ||
       !between(quote.nextDividend, game.round, game.round + DIVIDEND_PERIOD) ||
       (quote.lastDividend !== null && (!quote.lastDividend ||
-        !['dividendCash', 'dividendStock', 'deferDividend'].includes(quote.lastDividend.type) ||
+        !['dividendCash', 'dividendStock', 'deferDividend', 'skipDividend'].includes(quote.lastDividend.type) ||
         !between(quote.lastDividend.round, 1, game.round) || !nonnegative(quote.lastDividend.amount) ||
         !nonnegative(quote.lastDividend.issued)))) return false;
     symbols.add(quote.symbol);

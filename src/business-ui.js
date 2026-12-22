@@ -1,6 +1,6 @@
 import { BOARD, PEOPLE } from './board.js';
 import { COMPANY_COSTS, COMPANY_TYPES, IPO_MIN_CAPITAL, LOAN_LTV, LOAN_RATE, LOAN_TERM, businessDebt, companyProjection, loanInterest } from './business.js';
-import { DIVIDEND_LABELS, dividendAmount } from './dividends.js';
+import { DIVIDEND_LABELS, dividendTerms } from './dividends.js';
 import { netWorth } from './game.js';
 import {
   DIVIDEND_PERIOD, INITIAL_SHARES, IPO_MAX_PRICE, IPO_MAX_SHARES, IPO_MIN_PRICE, MAINTENANCE, MARGIN_RATE,
@@ -65,6 +65,7 @@ function companyPanel(game, options, money) {
 
   const sector = SECTORS[company.sector].name;
   const quote = market.quotes[company.ticker];
+  const dividend = quote ? dividendTerms(quote) : null;
   const projected = companyProjection(company, market.demand[company.sector] * 3);
   const result = company.lastResult;
   const signed = (value) => `${value >= 0 ? '+' : '−'}${money(Math.abs(value))}`;
@@ -79,11 +80,11 @@ function companyPanel(game, options, money) {
     ${quote ? `<dl class="business-metrics">
       <div><dt>Vốn công ty</dt><dd>${money(quote.capital)}</dd></div>
       <div><dt>Cổ phiếu lưu hành</dt><dd>${quote.issued}</dd></div>
-      <div><dt>Cổ tức vòng ${quote.nextDividend}</dt><dd>${money(dividendAmount(quote))}</dd></div>
+      <div><dt>Cổ tức vòng ${quote.nextDividend}</dt><dd>${money(dividend.cash)} hoặc ${dividend.shares} cổ</dd></div>
       </dl>
-      ${quote.arrears ? `<p class="business-alert">Phải trả kỳ tới, gồm ${money(quote.arrears)} chuyển tiếp đã cộng 10% lãi.</p>` : ''}
-      ${quote.lastDividend ? `<p class="business-caption">Vòng ${quote.lastDividend.round} · ${DIVIDEND_LABELS[quote.lastDividend.type]} · ${quote.lastDividend.issued ? `${quote.lastDividend.issued} cổ phiếu mới` : money(quote.lastDividend.amount)}.</p>` : ''}
-      <p class="business-caption">Cổ tức dự kiến bằng 50% lợi nhuận kỳ, tối thiểu 1 xu, cộng khoản đã hoãn. Mở rộng công ty dùng vốn công ty.</p>` : ''}
+      ${quote.arrears ? `<p class="business-alert">Phải trả kỳ tới. Khoản chuyển tiếp đã gồm lãi là ${money(quote.arrears)} hoặc ${dividend.stockArrears} cổ phiếu.</p>` : ''}
+      ${quote.lastDividend ? `<p class="business-caption">Vòng ${quote.lastDividend.round} · ${quote.lastDividend.type === 'skipDividend' ? 'Không phát sinh cổ tức' : DIVIDEND_LABELS[quote.lastDividend.type]}${quote.lastDividend.issued ? ` · ${quote.lastDividend.issued} cổ phiếu mới` : quote.lastDividend.amount ? ` · ${money(quote.lastDividend.amount)}` : ''}.</p>` : ''}
+      <p class="business-caption">Trả tiền mặt dùng toàn bộ lợi nhuận dương của kỳ. Tỷ lệ phát cổ phiếu tính trên lợi nhuận so với vốn đầu kỳ (${money(dividend.openingCapital)}). Mở rộng dùng vốn công ty.</p>` : ''}
     ${activeOrders.length ? `<div class="business-actions">${activeOrders.map((option) => companyButton(option, money)).join('')}</div>` : ''}
     </div>`;
 }
@@ -135,6 +136,8 @@ function stocksPanel(game, options, money) {
         <small class="${quote.change < 0 ? 'quote-down' : 'quote-up'}">${quote.change > 0 ? '+' : ''}${quote.change.toLocaleString('vi-VN')}%</small></div>
       </div>
       <p class="business-caption">${SECTORS[sector].name} · ${seller} · Cổ tức vòng ${nextDividend}</p>
+      ${quote.lastDividend?.type === 'dividendStock' && quote.lastDividend.round === game.round ?
+        '<p class="business-caption">Giá tham chiếu đã điều chỉnh sau khi phát cổ tức cổ phiếu. Phần trăm bên trên là biến động thị trường.</p>' : ''}
       <p class="business-caption">Sở hữu ${holding} cổ phiếu${margin ? ` · Ký quỹ ${margin.shares} cổ phiếu · Dư nợ ${money(margin.debt)} · Tỷ lệ vốn ${margin.ratio}%` : ''}</p>
       ${margin?.shortfall ? `<p class="business-alert">Thiếu ${money(margin.shortfall)} ký quỹ. Bổ sung vốn trước khi tung để tránh bán bắt buộc.</p>` : ''}
       ${actions.length ? `<div class="business-actions">${actions.map((option) => orderButton(option)).join('')}</div>` : ''}
