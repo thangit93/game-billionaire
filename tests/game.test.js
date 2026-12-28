@@ -249,10 +249,12 @@ test('debts can be financed before payment or force transfer to the creditor', (
   game.deeds[1].mortgaged = true;
   const insolvent = play(game, { type: 'roll' }, dice(2, 3));
   const bankrupt = play(insolvent, { type: 'bankrupt' });
-  assert.equal(bankrupt.deeds[1].owner, 1);
+  assert.equal(bankrupt.deeds[1], null);
+  assert.equal(bankrupt.bankDeeds[1], 0);
+  assert.equal(bankrupt.auction.index, 1);
   assert.equal(bankrupt.players[0].out, true);
   assert.equal(bankrupt.players[1].cash, 1505);
-  assert.equal(bankrupt.current, 1);
+  assert.equal(actorId(bankrupt), 1);
 });
 
 test('bank debt auctions remaining deeds and last survivor wins without a round limit', () => {
@@ -283,6 +285,9 @@ test('trading transfers cash and property atomically and rejects improved color 
   assert.equal(moved.deeds[5].owner, 1);
   assert.equal(moved.players[0].cash, 1480);
   assert.equal(moved.players[1].cash, 1520);
+  game.deeds[1].mortgaged = true;
+  assert.match(tradeRestriction(game, 1), /thế chấp/);
+  assert.throws(() => trade(game, proposal), /không hợp lệ/);
   own(game, 1, districts.old, [1, 0, 0]);
   assert.equal(tradeRestriction(game, 1), 'Đang có công trình');
   assert.equal(tradeRestriction(game, 2), 'Bộ màu còn công trình');

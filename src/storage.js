@@ -28,6 +28,12 @@ function validGame(game) {
 
   const seat = (id) => between(id, 0, game.players.length - 1);
   const space = (index) => between(index, 0, BOARD.length - 1);
+  if (game.bankDeeds !== undefined && (!game.bankDeeds || typeof game.bankDeeds !== 'object' || Array.isArray(game.bankDeeds) ||
+    !Object.entries(game.bankDeeds).every(([key, level]) => {
+      const index = Number(key);
+      return String(index) === key && space(index) && BOARD[index].price && game.deeds[index] === null &&
+        between(level, 0, BOARD[index].district ? MAX_LEVEL : 0);
+    }))) return false;
   const ticker = (index) => between(index, 0, (game.business?.market?.quotes?.length ?? 0) - 1);
   const validPayment = (payment) => seat(payment?.payer) && (payment.receiver === null || seat(payment.receiver)) &&
     between(payment.amount, 1, Number.MAX_SAFE_INTEGER) && typeof payment.reason === 'string' &&
@@ -59,7 +65,8 @@ function validGame(game) {
       (auction.inviting != null && !Array.isArray(auction.inviting)) ||
       !(auction.inviting ?? auction.active).includes(auction.actor) ||
       (auction.leader !== null && !auction.active.includes(auction.leader)) ||
-      !between(auction.bid, 0, Number.MAX_SAFE_INTEGER)) return false;
+      !between(auction.bid, 0, Number.MAX_SAFE_INTEGER) ||
+      (!auction.sites && auction.returnPhase !== undefined && !['roll', 'end'].includes(auction.returnPhase))) return false;
     if (auction.sites && (!seat(auction.requester) || !['roll', 'buy', 'end'].includes(auction.returnPhase) ||
       (auction.inviting !== null && (!Array.isArray(auction.inviting) || !auction.inviting.every(seat))) ||
       !Object.entries(auction.sites).every(([id, sites]) => seat(Number(id)) && Array.isArray(sites) &&
@@ -76,7 +83,7 @@ function validGame(game) {
   } else if (game.dividend !== undefined) return false;
   if (game.phase === 'buy') {
     const index = game.players[game.current].position;
-    if (!BOARD[index].price || game.deeds[index]) return false;
+    if (!BOARD[index].price || game.deeds[index] || game.bankDeeds?.[index] !== undefined) return false;
   }
   return game.log.length > 0 && validBusiness(game);
 }

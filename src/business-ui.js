@@ -1,10 +1,10 @@
-import { BOARD, PEOPLE } from './board.js';
+import { BOARD } from './board.js';
 import { COMPANY_COSTS, COMPANY_TYPES, IPO_MIN_CAPITAL, LOAN_LTV, LOAN_RATE, LOAN_TERM, businessDebt, companyProjection, loanInterest } from './business.js';
 import { DIVIDEND_LABELS, dividendTerms } from './dividends.js';
 import { netWorth } from './game.js';
 import {
   DIVIDEND_PERIOD, INITIAL_SHARES, IPO_MAX_PRICE, IPO_MAX_SHARES, IPO_MIN_PRICE, MAINTENANCE, MARGIN_RATE,
-  MARKET_FEE, ORDER_LIMIT, SECTORS, buyValue, marginInfo, marketNews, orderFee, sellValue, sharesForSale,
+  MARKET_FEE, ORDER_LIMIT, SECTORS, buyValue, marginInfo, marketNews, orderFee, sellValue,
 } from './market.js';
 import { portfolioEntries } from './portfolio.js';
 
@@ -28,7 +28,7 @@ function companyButton({ type, index, cost, proceeds }, money) {
 }
 
 function formationForm(game, sites, money) {
-  const canList = game.players[0].cash >= IPO_MIN_CAPITAL;
+  const canList = sites[0].canList && game.players[0].cash >= IPO_MIN_CAPITAL;
   return `<form class="business-card business-order" id="company-formation">
     <div class="business-form-grid">
       <label><span id="company-site-label">Trụ sở</span><select name="index" aria-labelledby="company-site-label">${sites.map(({ index }) =>
@@ -51,18 +51,17 @@ function formationForm(game, sites, money) {
 
 function companyPanel(game, options, money) {
   const { companies, market } = game.business;
-  const company = companies[0];
   const activeOrders = options.filter(({ type }) => Object.hasOwn(COMPANY_LABELS, type));
-  if (!company) {
-    const sites = options.filter(({ type }) => type === 'foundCompany');
-    const properties = game.deeds.filter((deed) => deed?.owner === 0 && !deed.mortgaged).length;
-    return `<p class="business-caption">Công ty TNHH cần ${money(COMPANY_COSTS[0])} và không niêm yết. Công ty Cổ phần cần ít nhất ${money(IPO_MIN_CAPITAL)} và niêm yết ngay khi thành lập.</p>
-      ${sites.length ? formationForm(game, sites, money) :
-        `<p class="business-empty">${!properties ? 'Sở hữu một tài sản chưa thế chấp để đặt trụ sở.' :
-          game.players[0].cash < COMPANY_COSTS[0] ? `Cần thêm ${money(COMPANY_COSTS[0] - game.players[0].cash)} vốn thành lập.` :
-            'Bạn có thể thành lập công ty trong lượt của mình.'}</p>`}`;
-  }
+  const sites = options.filter(({ type }) => type === 'foundCompany');
+  const formation = sites.length ? formationForm(game, sites, money) :
+    '<p class="business-empty">Bạn có thể mở công ty trong lượt của mình khi đủ vốn và có tài sản chưa thế chấp để đặt trụ sở mới.</p>';
+  return `<p class="business-caption">Công ty TNHH cần ${money(COMPANY_COSTS[0])}. Mỗi người có thể mở một Công ty Cổ phần với vốn từ ${money(IPO_MIN_CAPITAL)}.</p>
+    ${formation}
+    ${companies[0].map((company) => companyCard(company, market,
+      activeOrders.filter(({ index }) => index === company.site), money)).join('')}`;
+}
 
+function companyCard(company, market, actions, money) {
   const sector = SECTORS[company.sector].name;
   const quote = market.quotes[company.ticker];
   const dividend = quote ? dividendTerms(quote) : null;
@@ -80,12 +79,12 @@ function companyPanel(game, options, money) {
     ${quote ? `<dl class="business-metrics">
       <div><dt>Vốn công ty</dt><dd>${money(quote.capital)}</dd></div>
       <div><dt>Cổ phiếu lưu hành</dt><dd>${quote.issued}</dd></div>
-      <div><dt>Cổ tức vòng ${quote.nextDividend}</dt><dd>${money(dividend.cash)} hoặc ${dividend.shares} cổ</dd></div>
+      <div><dt>Tổng cổ tức vòng ${quote.nextDividend}</dt><dd>${money(dividend.cash)} hoặc ${dividend.shares} cổ</dd></div>
       </dl>
       ${quote.arrears ? `<p class="business-alert">Phải trả kỳ tới. Khoản chuyển tiếp đã gồm lãi là ${money(quote.arrears)} hoặc ${dividend.stockArrears} cổ phiếu.</p>` : ''}
       ${quote.lastDividend ? `<p class="business-caption">Vòng ${quote.lastDividend.round} · ${quote.lastDividend.type === 'skipDividend' ? 'Không phát sinh cổ tức' : DIVIDEND_LABELS[quote.lastDividend.type]}${quote.lastDividend.issued ? ` · ${quote.lastDividend.issued} cổ phiếu mới` : quote.lastDividend.amount ? ` · ${money(quote.lastDividend.amount)}` : ''}.</p>` : ''}
       <p class="business-caption">Trả tiền mặt dùng toàn bộ lợi nhuận dương của kỳ. Tỷ lệ phát cổ phiếu tính trên lợi nhuận so với vốn đầu kỳ (${money(dividend.openingCapital)}). Mở rộng dùng vốn công ty.</p>` : ''}
-    ${activeOrders.length ? `<div class="business-actions">${activeOrders.map((option) => companyButton(option, money)).join('')}</div>` : ''}
+    ${actions.length ? `<div class="business-actions">${actions.map((option) => companyButton(option, money)).join('')}</div>` : ''}
     </div>`;
 }
 
@@ -120,22 +119,20 @@ function stocksPanel(game, options, money) {
   const window = open ? `Còn ${ORDER_LIMIT - market.orders}/${ORDER_LIMIT} lệnh trong lượt này.` :
     'Sàn mở ở đầu lượt của bạn, trước lần tung đầu tiên.';
   return `<p class="business-news">${marketNews(market)}</p>
-    <p class="business-caption">${market.quotes.length} mã niêm yết. Giá cập nhật mỗi vòng và cổ tức đến hạn mỗi ${DIVIDEND_PERIOD} vòng.</p>
+    <p class="business-caption">${market.quotes.length} mã niêm yết. Giá cập nhật mỗi vòng. Cổ tức tính theo số cổ bạn giữ tại kỳ chốt, cứ ${DIVIDEND_PERIOD} vòng một lần.</p>
     <p class="business-caption">${window} Phí ${MARKET_FEE}% mỗi lệnh. Lãi ký quỹ ${MARGIN_RATE}%/vòng, ngưỡng duy trì ${MAINTENANCE}%.</p>
     <ul class="business-list">${market.quotes.map((quote, index) => {
-      const { name, symbol, sector, nextDividend, owner } = quote;
-      const supply = sharesForSale(market, index, 0);
-      const seller = owner === null ? `${supply} cổ phiếu trên sàn` :
-        owner === 0 ? 'Bạn là chủ công ty' : `${supply} cổ phiếu có thể mua từ ${PEOPLE[owner].name}`;
+      const { name, symbol, sector, nextDividend, available } = quote;
+      const supply = available ? `${available.toLocaleString('vi-VN')} cổ phiếu có thể mua` : 'Hết cổ phiếu trên sàn';
       const margin = marginInfo(market, 0, index);
-      const holding = market.holdings[0][index];
+      const holding = market.holdings[0][index] + (margin?.shares ?? 0);
       const actions = options.filter((option) => option.market && option.index === index);
       return `<li class="business-card"><div class="business-line">
         <div class="quote-name"><b>${symbol}</b><strong>${name}</strong>${historyChart(quote, symbol)}</div>
         <div class="quote-price"><strong>${money(quote.price)}</strong>
         <small class="${quote.change < 0 ? 'quote-down' : 'quote-up'}">${quote.change > 0 ? '+' : ''}${quote.change.toLocaleString('vi-VN')}%</small></div>
       </div>
-      <p class="business-caption">${SECTORS[sector].name} · ${seller} · Cổ tức vòng ${nextDividend}</p>
+      <p class="business-caption">${SECTORS[sector].name} · ${supply} · Cổ tức vòng ${nextDividend}</p>
       ${quote.lastDividend?.type === 'dividendStock' && quote.lastDividend.round === game.round ?
         '<p class="business-caption">Giá tham chiếu đã điều chỉnh sau khi phát cổ tức cổ phiếu. Phần trăm bên trên là biến động thị trường.</p>' : ''}
       <p class="business-caption">Sở hữu ${holding} cổ phiếu${margin ? ` · Ký quỹ ${margin.shares} cổ phiếu · Dư nợ ${money(margin.debt)} · Tỷ lệ vốn ${margin.ratio}%` : ''}</p>
@@ -185,13 +182,12 @@ export function businessOrderPreview(game, option, amount, money) {
   if (type === 'borrow') return `Nhận ${money(amount)} · Lãi ${money(loanInterest(amount))}/vòng · Hạn vòng ${game.round + LOAN_TERM}.`;
   if (type === 'repayLoan') return `Dùng ${money(amount)} để giảm tiền gốc.`;
   if (type === 'topUpMargin') return `Chuyển ${money(amount)} tiền mặt vào giảm dư nợ ký quỹ.`;
-  const { price, owner } = game.business.market.quotes[index];
+  const { price } = game.business.market.quotes[index];
   const buying = type === 'buyStock' || type === 'openMargin';
   const value = buying ? buyValue(price, amount) : sellValue(price, amount);
   const fee = orderFee(value);
-  const saleNote = owner === null ? '' : ` ${PEOPLE[owner].name} nhận ${money(value)} tiền bán.`;
-  if (type === 'buyStock') return `Thanh toán ${money(value + fee)}, gồm ${money(fee)} phí.${saleNote}`;
-  if (type === 'openMargin') return `Trừ tiền mặt ${money(Math.ceil(value / 2) + fee)}, gồm ${money(fee)} phí · Vay ${money(Math.floor(value / 2))}.${saleNote}`;
+  if (type === 'buyStock') return `Thanh toán ${money(value + fee)}, gồm ${money(fee)} phí.`;
+  if (type === 'openMargin') return `Trừ tiền mặt ${money(Math.ceil(value / 2) + fee)}, gồm ${money(fee)} phí · Vay ${money(Math.floor(value / 2))}.`;
   if (type === 'sellStock') return `Nhận ${money(value - fee)} sau ${money(fee)} phí.`;
   const debt = game.business.market.margins[0][index].debt;
   const shortfall = amount === game.business.market.margins[0][index].shares ? Math.max(0, debt - value + fee) : 0;

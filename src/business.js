@@ -22,18 +22,23 @@ export const IPO_MIN_CAPITAL = INITIAL_SHARES * IPO_MIN_PRICE;
 
 export function createBusiness(seats, random) {
   return {
-    companies: Array(seats).fill(null),
+    companies: Array.from({ length: seats }, () => []),
     loans: Array.from({ length: seats }, () => []),
     traffic: SECTORS.map(() => 0),
     market: createMarket(seats, random),
   };
 }
 
+export function companyAt(game, index) {
+  const owner = game.deeds[index]?.owner;
+  return game.business?.companies[owner]?.find(({ site }) => site === index);
+}
+
 export function titleCommitment(game, index) {
   const owner = game.deeds[index]?.owner;
   if (!game.business || owner === undefined) return '';
   if (game.business.loans[owner].some(({ site }) => site === index)) return 'Đang bảo đảm khoản vay';
-  return game.business.companies[owner]?.site === index ? 'Đang là trụ sở công ty' : '';
+  return companyAt(game, index) ? 'Đang là trụ sở công ty' : '';
 }
 
 function companyValue(company) {
@@ -59,7 +64,8 @@ export function businessDebt(game, id) {
 export function businessWorth(game, id) {
   if (!game.business) return 0;
   const { principal, payable } = businessDebt(game, id);
-  return companyValue(game.business.companies[id]) - principal - payable + marketNetWorth(game.business.market, id);
+  const companies = game.business.companies[id].reduce((total, company) => total + companyValue(company), 0);
+  return companies - principal - payable + marketNetWorth(game.business.market, id);
 }
 
 export function businessActions(game, id) {
@@ -72,19 +78,20 @@ export function businessActions(game, id) {
   if (!inDebt && !managing) return [];
 
   const actions = [];
-  const company = business.companies[id];
+  const companies = business.companies[id];
+  const canList = !companies.some(({ type }) => type === 'public');
   const loans = business.loans[id];
   for (const [index, deed] of game.deeds.entries()) {
     if (deed?.owner !== id || deed.mortgaged) continue;
     if (!loans.some(({ site }) => site === index)) {
       actions.push({ type: 'borrow', index, min: 10, max: loanLimit(index) });
     }
-    if (managing && !company && sectorOf(index) >= 0 && player.cash >= COMPANY_COSTS[0]) {
-      actions.push({ type: 'foundCompany', index, cost: COMPANY_COSTS[0], capitalLimit: player.cash });
+    if (managing && !companyAt(game, index) && sectorOf(index) >= 0 && player.cash >= COMPANY_COSTS[0]) {
+      actions.push({ type: 'foundCompany', index, cost: COMPANY_COSTS[0], capitalLimit: player.cash, canList });
     }
   }
 
-  if (company) {
+  for (const company of companies) {
     if (company.type === 'private') actions.push({ type: 'closeCompany', index: company.site, proceeds: companyValue(company) });
     const cost = COMPANY_COSTS[company.level];
     const funds = company.type === 'public' ? business.market.quotes[company.ticker].capital : player.cash;
@@ -100,7 +107,7 @@ export function companyFormation(option, action) {
   const { companyType = 'private', sector = sectorOf(option.index), shares = INITIAL_SHARES, issuePrice = IPO_MIN_PRICE } = action;
   if (!Object.hasOwn(COMPANY_TYPES, companyType) || !between(sector, 0, SECTORS.length - 1)) return null;
   if (companyType === 'private') return { type: companyType, sector, capital: option.cost };
-  if (!between(shares, INITIAL_SHARES, IPO_MAX_SHARES) || !between(issuePrice, IPO_MIN_PRICE, IPO_MAX_PRICE) ||
+  if (!option.canList || !between(shares, INITIAL_SHARES, IPO_MAX_SHARES) || !between(issuePrice, IPO_MIN_PRICE, IPO_MAX_PRICE) ||
     shares * issuePrice > option.capitalLimit) return null;
   return { type: companyType, sector, shares, issuePrice, capital: shares * issuePrice };
 }
@@ -130,21 +137,23 @@ export function applyBusinessAction(game, id, option, action, log) {
       if (type === 'public') {
         company.ticker = listCompany(game.business.market, id, `${nameOf(id)} ${SECTORS[sector].name}`, sector, shares, issuePrice, game.round);
       }
-      companies[id] = company;
+      companies[id].push(company);
       const listing = company.ticker === undefined ? '' :
         ` Mã ${game.business.market.quotes[company.ticker].symbol}, phát hành ${shares} cổ phiếu giá ${issuePrice} xu/cổ.`;
       log(`${nameOf(id)} thành lập Công ty ${COMPANY_TYPES[type]} tại ${deedName} với ${capital} xu.${listing}`, 'buy', id);
       break;
     }
-    case 'expandCompany':
-      if (companies[id].type === 'public') game.business.market.quotes[companies[id].ticker].capital -= cost;
+    case 'expandCompany': {
+      const company = companyAt(game, index);
+      if (company.type === 'public') game.business.market.quotes[company.ticker].capital -= cost;
       else player.cash -= cost;
-      companies[id].level++;
-      log(`${nameOf(id)} mở rộng công ty tại ${deedName} lên cấp ${companies[id].level}.`, 'buy', id);
+      company.level++;
+      log(`${nameOf(id)} mở rộng công ty tại ${deedName} lên cấp ${company.level}.`, 'buy', id);
       break;
+    }
     case 'closeCompany':
       player.cash += proceeds;
-      companies[id] = null;
+      companies[id] = companies[id].filter(({ site }) => site !== index);
       log(`${nameOf(id)} thanh lý công ty tại ${deedName}, thu ${proceeds} xu.`, 'money', id);
       break;
     case 'borrow':
@@ -166,10 +175,10 @@ export function applyBusinessAction(game, id, option, action, log) {
 export function recordBusinessVisit(game, player, index) {
   const sector = sectorOf(index);
   if (!game.business || sector < 0) return;
-  const { companies, traffic } = game.business;
-  traffic[sector]++;
+  game.business.traffic[sector]++;
   const owner = game.deeds[index]?.owner;
-  if (owner !== undefined && owner !== player && companies[owner]?.site === index) companies[owner].visits++;
+  const company = companyAt(game, index);
+  if (company && owner !== player) company.visits++;
 }
 
 const invoice = (id, amount, reason, loanSite) => ({
@@ -183,8 +192,7 @@ export function closeBusinessRound(game, random, log) {
   markMarket(game, random, traffic, log);
   for (const { id, out } of game.players) {
     if (out) continue;
-    const company = companies[id];
-    if (company) {
+    for (const company of companies[id]) {
       if (company.openedRound < completedRound) {
         const result = companyProjection(company, market.demand[company.sector] * 3);
         company.lastResult = { ...result, round: completedRound };
@@ -227,8 +235,8 @@ export function closeBusinessAccount(game, id) {
   if (!game.business) return [];
   const { companies, loans } = game.business;
   closeMarketAccount(game, id);
-  game.players[id].cash += companyValue(companies[id]);
-  companies[id] = null;
+  for (const company of companies[id]) game.players[id].cash += companyValue(company);
+  companies[id] = [];
   const collateral = loans[id].map(({ site }) => site);
   loans[id] = [];
   return collateral;
@@ -240,13 +248,14 @@ export function validBusiness(game) {
   const data = game.business;
   if (data == null) return true;
   const count = game.players.length;
-  if (![data.companies, data.loans].every((list) => Array.isArray(list) && list.length === count) || !validMarket(game) ||
+  if (![data.companies, data.loans].every((list) => Array.isArray(list) && list.length === count && list.every(Array.isArray)) ||
+    !validMarket(game) ||
     !Array.isArray(data.traffic) || data.traffic.length !== SECTORS.length ||
     !data.traffic.every((visits) => between(visits, 0, Number.MAX_SAFE_INTEGER))) return false;
 
   const holdsSite = (site, id) => between(site, 0, BOARD.length - 1) && game.deeds[site]?.owner === id &&
     !game.deeds[site].mortgaged && !game.players[id].out;
-  return data.companies.every((company, id) => company === null || (
+  return data.companies.every((list, id) => list.every((company) => (
     company && holdsSite(company.site, id) && sectorOf(company.site) >= 0 &&
     between(company.sector, 0, SECTORS.length - 1) && (company.type === 'private' ? company.ticker === undefined :
       company.type === 'public' && between(company.ticker, 10, data.market.quotes.length - 1) &&
@@ -256,8 +265,9 @@ export function validBusiness(game) {
     (company.lastResult === null || (between(company.lastResult?.round, 1, game.round) &&
       between(company.lastResult.revenue, 0, Number.MAX_SAFE_INTEGER) && between(company.lastResult.expense, 0, Number.MAX_SAFE_INTEGER) &&
       company.lastResult.net === company.lastResult.revenue - company.lastResult.expense))
-  )) && data.loans.every((list, id) => Array.isArray(list) &&
-    list.every((loan) => loan && holdsSite(loan.site, id) && between(loan.principal, 1, loanLimit(loan.site)) &&
+  )) && new Set(list.map(({ site }) => site)).size === list.length &&
+    list.filter(({ type }) => type === 'public').length <= 1) &&
+    data.loans.every((list, id) => list.every((loan) => loan && holdsSite(loan.site, id) && between(loan.principal, 1, loanLimit(loan.site)) &&
       between(loan.due, 1, game.round + LOAN_TERM)) && new Set(list.map(({ site }) => site)).size === list.length);
 }
 
@@ -267,10 +277,14 @@ export function migrateBusiness(game) {
   if (!data || !Array.isArray(game.players) || !Array.isArray(data.companies)) return false;
   const seats = game.players.length;
   const legacyMarket = migrateMarket(data.market, seats, game.round);
-  if (legacyMarket) {
-    data.companies = data.companies.map((company) => company === null ? null :
-      { ...company, type: 'private', sector: sectorOf(company?.site) });
-    data.market = legacyMarket;
-  } else if (!data.market || Object.hasOwn(data.market, 'portfolio')) return false;
-  return migratePortfolio(data.market, seats, game.round);
+  if (legacyMarket) data.market = legacyMarket;
+  const legacyCompanies = data.companies.every((company) =>
+    company === null || (typeof company === 'object' && !Array.isArray(company)));
+  if (legacyCompanies) {
+    data.companies = data.companies.map((company) => company === null ? [] :
+      [legacyMarket ? { ...company, type: 'private', sector: sectorOf(company.site) } : company]);
+  }
+  if (!data.market) return false;
+  if (legacyMarket || !Object.hasOwn(data.market, 'portfolio')) return migratePortfolio(data.market, seats, game.round);
+  return legacyCompanies;
 }

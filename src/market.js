@@ -24,6 +24,7 @@ export const MARGIN_RATE = 2;
 export const MAINTENANCE = 35;
 export const ORDER_LIMIT = 2;
 const MAX_MOVE = 12;
+const MARKET_SHARES_PER_PLAYER = 100;
 
 export const INITIAL_SHARES = 100;
 export const IPO_MIN_PRICE = 10;
@@ -36,7 +37,7 @@ const MARKET_COMPANIES = [
   'Hưng Long', 'Bình Minh', 'Tân Việt', 'Hải Âu', 'Lam Sơn',
 ];
 
-function quoteFor({ name, symbol, sector, price, round, owner = null, issued = INITIAL_SHARES, available = issued }) {
+function quoteFor({ name, symbol, sector, price, round, owner = null, issued, available = issued }) {
   return {
     name, symbol, sector, owner, issued, available,
     capital: issued * price, dividendOpeningCapital: issued * price, profit: 0,
@@ -46,11 +47,12 @@ function quoteFor({ name, symbol, sector, price, round, owner = null, issued = I
 }
 
 export function createMarket(seats, random = Math.random, round = 1) {
+  const issued = seats * MARKET_SHARES_PER_PLAYER;
   const quotes = MARKET_COMPANIES.map((name, index) => {
     const sector = Math.floor(random() * SECTORS.length);
     return quoteFor({
       name, sector, symbol: `CT${String(index + 1).padStart(2, '0')}`,
-      price: SECTORS[sector].opening + Math.floor(random() * 21) - 10, round,
+      price: SECTORS[sector].opening + Math.floor(random() * 21) - 10, round, issued,
     });
   });
   return {
@@ -73,12 +75,6 @@ export function listCompany(market, owner, name, sector, issued, price, round) {
   market.portfolio.forEach((list) => list.push(null));
   recordStockPurchase(market, owner, ticker, quote.capital);
   return ticker;
-}
-
-export function sharesForSale(market, index, buyer) {
-  const { owner, available } = market.quotes[index];
-  if (owner === null) return available;
-  return owner === buyer ? 0 : market.holdings[owner][index];
 }
 
 export function migrateMarket(market, seats, round) {
@@ -162,14 +158,13 @@ export function marketActions(game, id, managing, inDebt) {
   const hasMarginCall = market.quotes.some((_, index) => marginInfo(market, id, index)?.shortfall > 0);
   const options = [];
   for (const [index, quote] of market.quotes.entries()) {
-    const { price } = quote;
+    const { price, available } = quote;
     const holding = market.holdings[id][index];
     const margin = marginInfo(market, id, index);
     if (trading) {
-      const supply = sharesForSale(market, index, id);
-      const max = affordableShares(cash, price, false, supply);
+      const max = affordableShares(cash, price, false, available);
       if (max) options.push({ type: 'buyStock', index, min: 1, max });
-      const leveraged = hasMarginCall ? 0 : affordableShares(cash, price, true, supply);
+      const leveraged = hasMarginCall ? 0 : affordableShares(cash, price, true, available);
       const min = Math.max(1, Math.floor(1 / price) + 1);
       if (leveraged >= min) options.push({ type: 'openMargin', index, min, max: leveraged });
     }
@@ -224,17 +219,9 @@ export function applyMarketAction(game, id, { type, index }, amount, log) {
   const quote = market.quotes[index];
   const { symbol, price } = quote;
   const value = buyValue(price, amount);
-  let saleNote = '';
   if (type === 'buyStock' || type === 'openMargin') {
     recordStockPurchase(market, id, index, value + orderFee(value));
-    if (quote.owner === null) {
-      quote.available -= amount;
-    } else {
-      recordStockSale(market, quote.owner, index, amount);
-      market.holdings[quote.owner][index] -= amount;
-      game.players[quote.owner].cash += value;
-      saleNote = ` ${PEOPLE[quote.owner].name} nhận ${value} xu tiền bán.`;
-    }
+    quote.available -= amount;
   }
   if (type !== 'topUpMargin' && game.phase !== 'debt') market.orders++;
 
@@ -242,7 +229,7 @@ export function applyMarketAction(game, id, { type, index }, amount, log) {
     case 'buyStock':
       player.cash -= value + orderFee(value);
       market.holdings[id][index] += amount;
-      log(`${PEOPLE[id].name} mua ${amount} cổ phiếu ${symbol} với tổng giá ${value} xu.${saleNote}`, 'buy', id);
+      log(`${PEOPLE[id].name} mua ${amount} cổ phiếu ${symbol} với tổng giá ${value} xu.`, 'buy', id);
       break;
     case 'sellStock':
       recordStockSale(market, id, index, amount);
@@ -257,7 +244,7 @@ export function applyMarketAction(game, id, { type, index }, amount, log) {
       const position = market.margins[id][index] ??= { shares: 0, debt: 0 };
       position.shares += amount;
       position.debt += debt;
-      log(`${PEOPLE[id].name} mua ký quỹ ${amount} cổ phiếu ${symbol}, vay thêm ${debt} xu.${saleNote}`, 'buy', id);
+      log(`${PEOPLE[id].name} mua ký quỹ ${amount} cổ phiếu ${symbol}, vay thêm ${debt} xu.`, 'buy', id);
       break;
     }
     case 'topUpMargin': {
@@ -403,7 +390,7 @@ export function validMarket(game) {
     symbols.add(quote.symbol);
     if (quote.owner !== null && (
       !between(quote.owner, 0, game.players.length - 1) || game.players[quote.owner].out ||
-      game.business.companies[quote.owner]?.ticker !== index
+      !game.business.companies[quote.owner].some((company) => company?.ticker === index)
     )) return false;
     const held = market.holdings.reduce((sum, row, id) => sum + row[index] + (market.margins[id][index]?.shares ?? 0), 0);
     return held + quote.available === quote.issued;

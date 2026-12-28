@@ -2,9 +2,10 @@ import { BOARD, DISTRICTS, PEOPLE, BAIL, GO_BONUS, LEVEL_LABELS, MAX_LEVEL } fro
 import {
   actorId, createGame, play, legalActions, rentAt, buildCost, assetsOf, netWorth, standings, stock,
   districts, financeActions, manage, mortgageValue, redemptionCost, tradeable, tradeRestriction, trade,
+  auctionBankDeed, canAuctionBankDeed,
 } from './game.js';
 import { chooseBotAction, createRuleBasedBot } from './bot.js';
-import { COMPANY_COSTS, COMPANY_TYPES, businessActions, companyFormation, titleCommitment } from './business.js';
+import { COMPANY_COSTS, COMPANY_TYPES, businessActions, companyAt, companyFormation, titleCommitment } from './business.js';
 import { BUSINESS_TABS, businessDashboard, businessOrderPreview } from './business-ui.js';
 import { DIVIDEND_LABELS, dividendPreview } from './dividends.js';
 import { SECTORS, marginInfo } from './market.js';
@@ -143,8 +144,9 @@ function renderBoard() {
   for (const [index, square] of tiles.entries()) {
     const occupants = positions[index];
     const deed = game.deeds[index];
-    const headquarters = deed ? game.business?.companies[deed.owner] : null;
-    const company = headquarters?.site === index ? headquarters : null;
+    const bankLevel = game.bankDeeds?.[index];
+    const level = deed?.level ?? bankLevel ?? 0;
+    const company = companyAt(game, index);
     const current = actorId(game);
     const isCurrent = game.phase !== 'finished' && (game.auction ? game.auction.index === index :
       !game.players[current].out && game.players[current].position === index);
@@ -158,15 +160,15 @@ function renderBoard() {
     square.querySelector('.owner-mark').textContent = deed ? String(deed.owner + 1) : '';
     square.querySelector('.company-mark').textContent = company ? '▥' : '';
     const development = square.querySelector('.tile-development');
-    if (development.dataset.level !== String(deed?.level ?? 0)) {
-      development.dataset.level = deed?.level ?? 0;
-      development.innerHTML = building(deed?.level, true);
+    if (development.dataset.level !== String(level)) {
+      development.dataset.level = level;
+      development.innerHTML = building(level, true);
     }
-    const owner = deed ? `, chủ sở hữu ${PEOPLE[deed.owner].name}` : '';
+    const owner = deed ? `, chủ sở hữu ${PEOPLE[deed.owner].name}` : bankLevel !== undefined ? ', ngân hàng đã thu hồi' : '';
     const people = occupants.length ? `, có ${occupants.map((id) => PEOPLE[id].name).join(', ')}` : '';
-    const level = deed?.level ? `, ${LEVEL_LABELS[deed.level]}` : deed?.mortgaged ? ', đang thế chấp' : '';
+    const developmentLabel = level ? `, ${LEVEL_LABELS[level]}` : deed?.mortgaged ? ', đang thế chấp' : '';
     const office = company ? `, trụ sở công ty cấp ${company.level}` : '';
-    square.setAttribute('aria-label', `${BOARD[index].name}${BOARD[index].price ? `, ${money(BOARD[index].price)}` : ''}${owner}${level}${office}${people}`);
+    square.setAttribute('aria-label', `${BOARD[index].name}${BOARD[index].price ? `, ${money(BOARD[index].price)}` : ''}${owner}${developmentLabel}${office}${people}`);
   }
 }
 
@@ -295,11 +297,13 @@ function renderTurn() {
   if (phase === 'roll' && game.doubles) notice = 'Tung đôi · Được gieo thêm';
   if (phase === 'auction') {
     const { index, bid, leader, sites, hotel, inviting } = game.auction;
+    const bankLevel = sites ? 0 : game.bankDeeds?.[index];
     const unit = hotel ? 'Khách sạn' : 'Nhà';
     title = inviting ? `${unit} cuối cùng` : `Đấu giá · ${sites ? unit : BOARD[index].name}`;
     notice = inviting ? `Đăng ký mua · ${person.name}` : isHuman ? 'Đến lượt bạn đặt giá' : `Đến lượt ${person.name} đặt giá`;
     center = inviting ? `<div class="finance-summary"><strong>${unit}</strong><small>Ngân hàng đấu giá nếu có nhiều người đăng ký.</small></div>` :
-      `<div class="finance-summary"><span>${leader === null ? 'Giá mở' : `Giá dẫn đầu · ${PEOPLE[leader].name}`}</span><strong>${money(bid || 10)}</strong></div>`;
+      `<div class="finance-summary"><span>${leader === null ? 'Giá mở' : `Giá dẫn đầu · ${PEOPLE[leader].name}`}</span><strong>${money(bid || 10)}</strong>
+        ${bankLevel ? `<small>Kèm ${LEVEL_LABELS[bankLevel].toLowerCase()} trên đất</small>` : ''}</div>`;
   }
   if (phase === 'debt') {
     const gap = debtShortfall(game);
@@ -357,7 +361,8 @@ function renderTurn() {
         actions = actionButton('pay', 'Thanh toán', { primary: true });
       } else {
         const canDefer = available.some(({ type }) => type === 'deferDebt');
-        const canLiquidate = available.some(({ index, business }) => index !== undefined && !business);
+        const canLiquidate = available.some(({ type }) => ['sell', 'clearDistrict', 'mortgage'].includes(type));
+        const collateral = available.find(({ type }) => type === 'surrenderCollateral');
         if (canDefer) {
           const until = player.overdraftUntil;
           actions = actionButton('deferDebt', until ? `Khất nợ đến vòng ${until}` : `Khất nợ ${OVERDRAFT_ROUNDS} vòng`, { primary: true });
@@ -369,6 +374,9 @@ function renderTurn() {
         if (available.some(({ business }) => business)) {
           const style = canDefer || canLiquidate ? 'button-outline secondary-action' : 'button-dark primary-action';
           actions += `<button type="button" class="button ${style}" data-business-funding>Huy động vốn</button>`;
+        }
+        if (collateral) {
+          actions += `<button type="button" class="button button-outline secondary-action" data-surrender="${collateral.index}">Giao tài sản bảo đảm</button>`;
         }
         if (available.some(({ type }) => type === 'bankrupt')) {
           actions += '<button type="button" class="button button-outline secondary-action" data-bankrupt>Xác nhận phá sản</button>';
@@ -414,9 +422,12 @@ function renderRoster() {
     const player = game.players[id];
     const person = PEOPLE[id];
     const active = id === current && game.phase !== 'finished';
-    const company = game.business?.companies[id];
-    const note = out ? 'Phá sản' : player.overdraftUntil ? `Hạn nợ vòng ${player.overdraftUntil}` : player.jailed ? 'Trong tù' : company ?
-      `${COMPANY_TYPES[company.type]} · ${SECTORS[company.sector].name} · Cấp ${company.level}` : id === 0 ? 'Người chơi' : person.style;
+    const companies = game.business?.companies[id] ?? [];
+    const [company] = companies;
+    const companyNote = companies.length > 1 ? `${companies.length} công ty` : company &&
+      `${COMPANY_TYPES[company.type]} · ${SECTORS[company.sector].name} · Cấp ${company.level}`;
+    const note = out ? 'Phá sản' : player.overdraftUntil ? `Hạn nợ vòng ${player.overdraftUntil}` :
+      player.jailed ? 'Trong tù' : companyNote || (id === 0 ? 'Người chơi' : person.style);
     return `<li><button type="button" class="player-row${active ? ' active-player' : ''}${out ? ' bankrupt' : ''}" data-player="${id}">
       <span class="player-rank"><span class="sr-only">Hạng </span>${index + 1}</span>${avatar(id)}
       <span class="player-label"><strong>${person.name}${active ? '<i class="active-led" aria-label="Đang chơi"></i>' : ''}</strong><small>${note}</small></span>
@@ -558,7 +569,7 @@ businessDialog.addEventListener('input', (event) => {
     form.querySelector('[type="submit"]').disabled = !formation;
     const capital = listed ? action.shares * action.issuePrice : COMPANY_COSTS[0];
     byId('company-formation-estimate').textContent = !Number.isFinite(capital) ? 'Nhập số cổ phiếu và giá phát hành.' :
-      `Vốn thành lập ${money(capital)}.${formation ? (listed ? ` Bạn nắm giữ ${action.shares} cổ phiếu khi lên sàn. Người chơi khác có thể mua trực tiếp từ bạn.` : '') :
+      `Vốn thành lập ${money(capital)}.${formation ? (listed ? ` Bạn nắm giữ toàn bộ ${action.shares} cổ phiếu. Kho sàn ban đầu có 0 cổ.` : '') :
         capital > game.players[0].cash ? ` Thiếu ${money(capital - game.players[0].cash)} tiền mặt.` : ' Kiểm tra số cổ phiếu và giá phát hành.'}`;
     return;
   }
@@ -631,7 +642,8 @@ function commit(updated, type, timeline = []) {
   game = updated;
   saveGame(game);
   if (activeTab !== 'log' && (game.log[0].text !== olderEntry?.text || game.log[0].round !== olderEntry?.round)) unreadLog = true;
-  const built = updated.deeds.flatMap((deed, index) => deed?.level > (before.deeds[index]?.level ?? 0) ? [index] : []);
+  const built = updated.deeds.flatMap((deed, index) =>
+    deed?.level > (before.deeds[index]?.level ?? before.bankDeeds?.[index] ?? 0) ? [index] : []);
   chime(built.length ? 'build' : type);
 
   function finish() {
@@ -777,12 +789,13 @@ function inspectTile(index, justBuilt = false) {
   const deed = game.deeds[index];
   const district = DISTRICTS[tile.district];
   const here = game.players.filter((p) => !p.out && p.position === index);
-  const level = deed?.level ?? 0;
+  const bankLevel = game.bankDeeds?.[index];
+  const level = deed?.level ?? bankLevel ?? 0;
   const commitment = titleCommitment(game, index);
   const rent = tile.type === 'utility' ? '4× hoặc 10× xúc xắc' : money(deed ? rentAt(game, index) : tile.rent);
   const stats = tile.price ? `<dl class="stat-list">
     <div><dt>Giá niêm yết</dt><dd>${money(tile.price)}</dd></div>
-    <div><dt>Chủ sở hữu</dt><dd>${deed ? PEOPLE[deed.owner].name : 'Còn trống'}</dd></div>
+    <div><dt>Chủ sở hữu</dt><dd>${deed ? PEOPLE[deed.owner].name : bankLevel !== undefined ? 'Ngân hàng đã thu hồi' : 'Còn trống'}</dd></div>
     <div><dt>Tiền thuê</dt><dd>${deed?.mortgaged ? 'Đang thế chấp' : rent}</dd></div>
     <div><dt>Giá trị thế chấp</dt><dd>${money(mortgageValue(index))}</dd></div>
     ${commitment ? `<div><dt>Tình trạng</dt><dd>${commitment}</dd></div>` : ''}
@@ -792,10 +805,28 @@ function inspectTile(index, justBuilt = false) {
     <div class="deed-track">${tile.rents.slice(1).map((value, i) =>
       `<div class="guide-level ${level === i + 1 ? 'current-development' : ''}">${building(i + 1)}<strong>${LEVEL_LABELS[i + 1]}</strong><small>${money(value)}</small></div>`).join('')}</div></div>` : '';
   const actions = deed?.owner === 0 ? assetButtons(index) : '';
+  const offer = deed?.owner > 0 ? propertyOffer(index, deed.owner) : '';
+  const auction = bankLevel === undefined ? '' : `<p class="detail-copy">Người thắng đấu giá nhận đất${level ? ' và toàn bộ công trình trên đất' : ''}.</p>
+    ${canAuctionBankDeed(game, 0, index) ? `<div class="dialog-actions asset-actions">
+      <button type="button" class="button button-dark" data-bank-auction="${index}">Mở đấu giá</button></div>` : ''}`;
   detail(tile.name, district?.name ?? ({ station: 'Nhà ga', utility: 'Tiện ích' }[tile.type] ?? 'Ô đặc biệt'),
-    stats + amounts + (actions ? `<div class="dialog-actions asset-actions">${actions}</div>` : '') +
+    stats + offer + auction + amounts + (actions ? `<div class="dialog-actions asset-actions">${actions}</div>` : '') +
     (here.length ? `<p class="detail-copy"><strong>Đang ở đây</strong> · ${here.map((p) => PEOPLE[p.id].name).join(', ')}</p>` : ''));
   if (justBuilt) revealConstruction(details.querySelector('.current-development'), level === MAX_LEVEL);
+}
+
+function propertyOffer(index, owner) {
+  const restriction = tradeRestriction(game, index);
+  if (restriction) return `<p class="detail-copy">${restriction}.</p>`;
+  const cash = availableCash(game.players[0]);
+  if (byId('market').disabled || !cash) return '';
+  return `<form id="property-offer" data-partner="${owner}" data-index="${index}">
+    <div class="dialog-actions asset-actions bid-form">
+      <label class="trade-cash"><span>Giá đề nghị (xu)</span><input type="number" name="amount" min="1" max="${cash}" value="${Math.min(BOARD[index].price, cash)}" required></label>
+      <button type="submit" class="button button-dark">Trả giá mua lại</button>
+    </div>
+    <p class="field-note" role="status" id="trade-feedback"></p>
+  </form>`;
 }
 
 function inspectPlayer(id) {
@@ -804,7 +835,7 @@ function inspectPlayer(id) {
   const financial = new Set(financeActions(game, id).map(({ index }) => index));
   const liquidating = game.debt?.payer === id && debtShortfall(game) > 0;
   const relevant = liquidating ? assets.filter((index) => financial.has(index)) : assets;
-  const company = game.business?.companies[id];
+  const companies = game.business?.companies[id] ?? [];
   const debt = game.business?.loans[id].reduce((sum, loan) => sum + loan.principal, 0);
   const holdings = game.business?.market.holdings[id].map((qty, index) =>
     qty + (game.business.market.margins[id][index]?.shares ?? 0));
@@ -812,7 +843,7 @@ function inspectPlayer(id) {
       <div><dt>Tiền mặt</dt><dd>${money(player.cash)}</dd></div><div><dt>Tổng tài sản</dt><dd>${money(netWorth(game, id))}</dd></div>
       <div><dt>Vị trí</dt><dd>${player.out ? 'Đã phá sản' : BOARD[player.position].name}</dd></div>
       ${player.overdraftUntil ? `<div><dt>Khất nợ</dt><dd>${money(-player.cash)} · Hạn vòng ${player.overdraftUntil}</dd></div>` : ''}
-      ${company ? `<div><dt>Trụ sở công ty</dt><dd>${BOARD[company.site].name} · Cấp ${company.level}</dd></div>` : ''}
+      ${companies.map((company) => `<div><dt>Công ty ${COMPANY_TYPES[company.type]}</dt><dd>${BOARD[company.site].name} · Cấp ${company.level}</dd></div>`).join('')}
       ${debt ? `<div><dt>Gốc vay ngân hàng</dt><dd>${money(debt)}</dd></div>` : ''}
       ${holdings?.some(Boolean) ? `<div><dt>Cổ phiếu</dt><dd>${holdings.map((qty, index) =>
         qty ? `${qty} ${game.business.market.quotes[index].symbol}` : '').filter(Boolean).join(' · ')}</dd></div>` : ''}
@@ -835,10 +866,9 @@ function tradeFields(id, side, legend) {
     <label class="trade-cash"><span>Tiền mặt</span><input type="number" name="${side}-cash" min="0" max="${availableCash(player)}" value="0" required></label>
     <div class="trade-options">${assets.map((index) => {
       const restriction = tradeRestriction(game, index);
-      const note = restriction || (game.deeds[index].mortgaged ? 'Đang thế chấp' : '');
       return `<label class="trade-asset">
         <input type="checkbox" name="${side}-asset" value="${index}"${restriction ? ' disabled' : ''}>
-        <span>${BOARD[index].name}${note ? `<small>${note}</small>` : ''}</span></label>`;
+        <span>${BOARD[index].name}${restriction ? `<small>${restriction}</small>` : ''}</span></label>`;
     }).join('')}
     ${player.cards.map((type) => `<label><input type="checkbox" name="${side}-card" value="${type}"> Thẻ ra tù · ${type === 'fund' ? 'Quỹ phố' : 'Cơ hội'}</label>`).join('')}
     ${assets.length || player.cards.length ? '' : '<p class="field-note">Chưa có bất động sản hoặc thẻ.</p>'}
@@ -935,6 +965,12 @@ turn.addEventListener('click', (event) => {
   if (button.matches('[data-turn-finance]')) showBusiness();
   if (button.matches('[data-business-funding]')) showBusiness(businessActions(game, 0).some(({ market }) => market) ? 'stocks' : 'loans');
   if (button.matches('[data-manage]')) inspectPlayer(0);
+  if (button.matches('[data-surrender]')) {
+    const index = Number(button.dataset.surrender);
+    detail('Giao tài sản bảo đảm', '', `<p class="detail-copy">Ngân hàng sẽ thu hồi ${BOARD[index].name} cùng công trình trên đất để tất toán khoản vay.</p>
+      <div class="dialog-actions"><button type="button" class="button button-outline" data-close>Quay lại</button>
+      <button type="button" class="button button-dark" data-confirm-surrender="${index}">Xác nhận giao đất</button></div>`);
+  }
   if (button.matches('[data-bankrupt]')) detail('Xác nhận phá sản', '', `<p class="detail-copy">Bạn sẽ rời ván. Tài sản còn lại được chuyển theo khoản nợ đang chờ.</p>
     <div class="dialog-actions"><button type="button" class="button button-outline" data-close>Quay lại</button>
     <button type="button" class="button button-dark" data-confirm-bankrupt>Phá sản</button></div>`);
@@ -979,12 +1015,22 @@ details.addEventListener('click', (event) => {
     details.close();
     apply({ type: 'bankrupt' });
   }
+  if (button.matches('[data-confirm-surrender]')) {
+    details.close();
+    apply({ type: 'surrenderCollateral', index: Number(button.dataset.confirmSurrender) });
+  }
   if (button.matches('[data-stock-portfolio]')) {
     details.close();
     showBusiness('portfolio');
   }
   if (button.matches('[data-trade-with]')) showTrade(Number(button.dataset.tradeWith));
   if (button.matches('[data-trade-list]')) showTrade();
+  if (button.matches('[data-bank-auction]')) {
+    const index = Number(button.dataset.bankAuction);
+    if (!canAuctionBankDeed(game, 0, index)) return inspectTile(index);
+    details.close();
+    commit(auctionBankDeed(game, 0, index), 'auction');
+  }
   if (button.matches('[data-new]')) {
     details.close();
     openSetup();
@@ -997,7 +1043,8 @@ details.addEventListener('close', () => {
   if (!isModalOpen()) target?.focus({ preventScroll: true });
 });
 details.addEventListener('submit', (event) => {
-  if (event.target.id !== 'trade-form') return;
+  const property = event.target.id === 'property-offer';
+  if (!property && event.target.id !== 'trade-form') return;
   event.preventDefault();
   const form = new FormData(event.target);
   const id = Number(event.target.dataset.partner);
@@ -1006,21 +1053,32 @@ details.addEventListener('submit', (event) => {
     assets: form.getAll(`${prefix}-asset`).map(Number),
     cards: form.getAll(`${prefix}-card`),
   });
-  const give = side('give');
-  const take = side('take');
+  const index = Number(event.target.dataset.index);
+  const give = property ? { cash: Number(form.get('amount')), assets: [], cards: [] } : side('give');
+  const take = property ? { cash: 0, assets: [index], cards: [] } : side('take');
   const feedback = byId('trade-feedback');
+  if (property && !(give.cash >= 1)) {
+    feedback.textContent = 'Nhập mức giá ít nhất 1 xu.';
+    return;
+  }
   if (![give, take].some(({ cash, assets, cards }) => cash || assets.length || cards.length)) {
     feedback.textContent = 'Chọn tiền, tài sản hoặc thẻ để thương lượng.';
     return;
   }
+  if (!bot) {
+    feedback.textContent = 'Chờ bộ tính toán sẵn sàng rồi gửi đề nghị.';
+    return;
+  }
   try {
     const after = trade(game, { from: 0, to: id, give, take });
-    if (!bot?.acceptTrade({ before: game, after, id })) {
+    if (!bot.acceptTrade({ before: game, after, id })) {
       feedback.textContent = `${PEOPLE[id].name} từ chối mức đề nghị này.`;
       return;
     }
     commit(after, 'buy');
-    detail('Đã hoàn tất giao dịch', '', `<p class="detail-copy">${PEOPLE[id].name} đã chấp nhận đề nghị.</p>
+    const result = property ? `Bạn đã mua ${BOARD[index].name} từ ${PEOPLE[id].name} với giá ${money(give.cash)}.` :
+      `${PEOPLE[id].name} đã chấp nhận đề nghị.`;
+    detail('Đã hoàn tất giao dịch', '', `<p class="detail-copy">${result}</p>
       <div class="dialog-actions"><button type="button" class="button button-dark" data-close>Hoàn tất</button></div>`);
   } catch (error) {
     feedback.textContent = error.message;

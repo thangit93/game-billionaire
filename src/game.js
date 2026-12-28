@@ -4,7 +4,7 @@ import {
 } from './board.js';
 import {
   applyBusinessAction, businessActions, businessWorth, closeBusinessAccount, closeBusinessRound,
-  companyFormation, createBusiness, recordBusinessVisit, releaseCollateral, titleCommitment,
+  companyAt, companyFormation, createBusiness, recordBusinessVisit, releaseCollateral, titleCommitment,
 } from './business.js';
 import { beginDividend } from './dividends.js';
 import { enforceMargin } from './market.js';
@@ -76,9 +76,10 @@ export function standings(game) {
 export function stock(game) {
   let houses = BANK_HOUSES;
   let hotels = BANK_HOTELS;
-  for (const deed of game.deeds) {
-    if (deed?.level === MAX_LEVEL) hotels--;
-    else houses -= deed?.level ?? 0;
+  const levels = [...game.deeds.map((deed) => deed?.level ?? 0), ...Object.values(game.bankDeeds ?? {})];
+  for (const level of levels) {
+    if (level === MAX_LEVEL) hotels--;
+    else houses -= level;
   }
   return { houses, hotels };
 }
@@ -120,10 +121,12 @@ export function financeActions(game, id) {
     if (!hasDevelopments(game, index) && !titleCommitment(game, index)) actions.push({ type: 'mortgage', index });
     if (!district) continue;
     const set = districts[district].map((space) => game.deeds[space]);
-    if (deed.level > 0 && set.every((other) => other?.level <= deed.level)) {
+    const owned = set.filter((other) => other?.owner === id);
+    if (deed.level > 0 && owned.every((other) => other.level <= deed.level)) {
       if (deed.level < MAX_LEVEL || houses >= 4) actions.push({ type: 'sell', index });
       else {
-        const firstHotel = districts[district].find((space) => game.deeds[space].level === MAX_LEVEL);
+        const firstHotel = districts[district].find((space) =>
+          game.deeds[space]?.owner === id && game.deeds[space].level === MAX_LEVEL);
         if (index === firstHotel) actions.push({ type: 'clearDistrict', index });
       }
     }
@@ -162,10 +165,14 @@ export function legalActions(game) {
     case 'debt': {
       if (!debtShortfall(game)) return [{ type: 'pay' }];
       const financing = [...financeActions(game, player.id), ...business];
+      const { loanSite } = game.debt;
+      const collateral = loanSite !== undefined && game.deeds[loanSite]?.owner === player.id &&
+        !companyAt(game, loanSite) && game.business.loans[player.id].some(({ site }) => site === loanSite);
       const canDefer = !game.debt.overdraft && (player.overdraftUntil ?? Infinity) > game.round;
       return [
         ...financing,
         ...(canDefer ? [{ type: 'deferDebt' }] : []),
+        ...(collateral ? [{ type: 'surrenderCollateral', index: loanSite }] : []),
         ...(financing.length ? [] : [{ type: 'bankrupt' }]),
       ];
     }
@@ -201,13 +208,26 @@ function finishIfAlone(game) {
   return true;
 }
 
-function beginAuction(game, index) {
+function beginAuction(game, index, returnPhase = 'end') {
   const ordering = game.players.map((_, offset) => (game.current + offset) % game.players.length);
   const active = ordering.filter((id) => !game.players[id].out && game.players[id].cash >= FIRST_BID);
   if (!active.length) return;
-  game.auction = { index, active, actor: active[0], leader: null, bid: 0 };
+  game.auction = { index, active, actor: active[0], leader: null, bid: 0, returnPhase };
   game.phase = 'auction';
   addLog(game, `Ngân hàng mở đấu giá ${BOARD[index].name}.`, 'event');
+}
+
+export function canAuctionBankDeed(game, id, index) {
+  return game.bankDeeds?.[index] !== undefined && game.current === id && !game.players[id].out &&
+    availableCash(game.players[id]) >= FIRST_BID && ['roll', 'end'].includes(game.phase);
+}
+
+export function auctionBankDeed(game, id, index) {
+  if (!canAuctionBankDeed(game, id, index)) throw new Error('Hiện chưa thể mở đấu giá tài sản này.');
+  const updated = structuredClone(game);
+  updated.revision++;
+  beginAuction(updated, index, game.phase);
+  return updated;
 }
 
 function offerLastBuilding(game, id, index) {
@@ -278,7 +298,9 @@ function auctionStep(game, action) {
     if (auction.sites) placeBuilding(game, auction.leader, auction.leaderSite, auction.bid);
     else {
       game.players[auction.leader].cash -= auction.bid;
-      game.deeds[auction.index] = book(auction.leader);
+      const level = game.bankDeeds?.[auction.index] ?? 0;
+      game.deeds[auction.index] = { ...book(auction.leader), level };
+      if (game.bankDeeds) delete game.bankDeeds[auction.index];
       addLog(game, `${playerName(auction.leader)} thắng đấu giá ${BOARD[auction.index].name} với ${auction.bid} xu.`, 'buy', auction.leader);
     }
   } else {
@@ -329,27 +351,32 @@ function clearPaidOverdrafts(game) {
   }
 }
 
+function repossessDeed(game, index) {
+  (game.bankDeeds ??= {})[index] = game.deeds[index].level;
+  game.deeds[index] = null;
+  game.auctions.push(index);
+  addLog(game, `Ngân hàng thu hồi ${BOARD[index].name}.`, 'money');
+}
+
 function bankrupt(game) {
   const { payer, receiver } = game.debt;
   const player = game.players[payer];
   const recipient = game.players[receiver];
-  for (const index of closeBusinessAccount(game, payer)) {
-    game.deeds[index] = null;
-    game.auctions.push(index);
-    addLog(game, `Ngân hàng thu hồi ${BOARD[index].name} để xử lý khoản vay của ${playerName(payer)}.`, 'money', payer);
-  }
+  for (const index of closeBusinessAccount(game, payer)) repossessDeed(game, index);
+  const assets = assetsOf(game, payer);
   if (recipient && !recipient.out) {
     recipient.cash += availableCash(player);
     recipient.cards.push(...player.cards);
-    for (const index of assetsOf(game, payer)) {
-      game.deeds[index].owner = receiver;
-      game.deeds[index].level = 0;
+    for (const index of assets) {
+      const deed = game.deeds[index];
+      if (deed.mortgaged) repossessDeed(game, index);
+      else {
+        deed.owner = receiver;
+        deed.level = 0;
+      }
     }
   } else {
-    for (const index of assetsOf(game, payer)) {
-      game.deeds[index] = null;
-      game.auctions.push(index);
-    }
+    for (const index of assets) repossessDeed(game, index);
     for (const type of player.cards) returnCard(game, type);
   }
 
@@ -427,7 +454,7 @@ function land(game, player, random, special, timeline) {
   recordBusinessVisit(game, player.id, index);
   if (tile.price) {
     if (!deed) {
-      if (player.cash >= tile.price) game.phase = 'buy';
+      if (game.bankDeeds?.[index] === undefined && player.cash >= tile.price) game.phase = 'buy';
       else beginAuction(game, index);
     } else if (deed.owner !== player.id && !deed.mortgaged) {
       const total = special && tile.type === 'utility' ? die(random) + die(random) : game.dice[0] + game.dice[1];
@@ -557,8 +584,10 @@ function finance(game, id, { type, index }) {
     addLog(game, `${playerName(id)} bán công trình tại ${tile.name}.`, 'money', id);
   } else if (type === 'clearDistrict') {
     for (const space of districts[tile.district]) {
-      player.cash += game.deeds[space].level * Math.floor(BOARD[space].build / 2);
-      game.deeds[space].level = 0;
+      const property = game.deeds[space];
+      if (property?.owner !== id) continue;
+      player.cash += property.level * Math.floor(BOARD[space].build / 2);
+      property.level = 0;
     }
     addLog(game, `${playerName(id)} bán toàn bộ công trình thuộc ${DISTRICTS[tile.district].name}.`, 'money', id);
   } else {
@@ -578,6 +607,7 @@ export function manage(game, id, action) {
 }
 
 export function tradeRestriction(game, index) {
+  if (game.deeds[index]?.mortgaged) return 'Đang thế chấp · chỉ mua qua ngân hàng sau khi thu hồi';
   const commitment = titleCommitment(game, index);
   if (commitment) return commitment;
   if (!hasDevelopments(game, index)) return '';
@@ -671,6 +701,12 @@ export function play(game, action, random = Math.random, timeline) {
     }
     case 'deferDebt':
       deferDebt(updated);
+      break;
+    case 'surrenderCollateral':
+      releaseCollateral(updated, player.id, index);
+      repossessDeed(updated, index);
+      updated.debt = null;
+      updated.phase = 'end';
       break;
     case 'bankrupt':
       bankrupt(updated);

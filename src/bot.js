@@ -50,7 +50,7 @@ export function createRuleBasedBot(projectedRisk) {
       }
 
       if (game.phase === 'debt') {
-        const rank = { pay: 0, sell: 1, clearDistrict: 2, mortgage: 3, deferDebt: 4, bankrupt: 5 };
+        const rank = { pay: 0, sell: 1, clearDistrict: 2, mortgage: 3, deferDebt: 4, surrenderCollateral: 5, bankrupt: 6 };
         return [...actions].sort((a, b) => rank[a.type] - rank[b.type] || BOARD[a.index]?.price - BOARD[b.index]?.price)[0];
       }
 
@@ -78,7 +78,9 @@ export function createRuleBasedBot(projectedRisk) {
           (player.id === 5 && !tile.district ? 65 : 0);
         const budget = player.cash - Math.max(35, reserve - allowance);
         if (offer.type === 'buy') return budget >= tile.price ? offer : fallback;
-        const valuation = Math.floor(tile.price * (completion ? 1.35 : 0.94) + allowance);
+        const bankLevel = game.bankDeeds?.[offer.index] ?? 0;
+        const buildings = bankLevel ? bankLevel * buildCost(offer.index) : 0;
+        const valuation = Math.floor(tile.price * (completion ? 1.35 : 0.94) + allowance + buildings);
         const bid = Math.min(valuation, budget, offer.max, offer.min + Math.floor(tile.price / 15));
         return bid >= offer.min ? { ...offer, amount: bid } : fallback;
       }
@@ -132,8 +134,9 @@ export function createRuleBasedBot(projectedRisk) {
 /** A bot receives a detached snapshot and legal actions. Bid options carry an allowed range. */
 export async function chooseBotAction(bot, game) {
   const actions = legalActions(game);
-  if (actions.length < 2) return actions[0];
+  if (actions.length < 2 && actions[0]?.min === undefined) return actions[0];
   const chosen = await bot.choose({ game: structuredClone(game), actions: structuredClone(actions) });
   if (actions.some((action) => matchesAction(action, chosen))) return chosen;
-  return actions.find((action) => action.index === undefined) ?? actions[0];
+  const fallback = actions.find((action) => action.index === undefined) ?? actions[0];
+  return fallback.min === undefined ? fallback : { ...fallback, amount: fallback.min };
 }

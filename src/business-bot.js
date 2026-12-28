@@ -1,6 +1,6 @@
 import { BOARD } from './board.js';
 import { debtShortfall } from './debt.js';
-import { COMPANY_COSTS, IPO_MIN_CAPITAL, loanInterest, sectorOf } from './business.js';
+import { COMPANY_COSTS, IPO_MIN_CAPITAL, companyAt, loanInterest, sectorOf } from './business.js';
 import { dividendTerms } from './dividends.js';
 import { marginInfo, sharesToCure, stockProceeds } from './market.js';
 
@@ -53,7 +53,7 @@ export function chooseBusinessAction(game, player, actions, reserve) {
   if (!game.business) return null;
   const options = actions.filter((action) => action.business);
   const loans = game.business.loans[player.id];
-  const company = game.business.companies[player.id];
+  const companies = game.business.companies[player.id];
 
   if (game.phase === 'dividend') {
     const quote = game.business.market.quotes[game.dividend];
@@ -92,23 +92,25 @@ export function chooseBusinessAction(game, player, actions, reserve) {
   const obligations = dueSoon.reduce((sum, loan) => sum + loan.principal + loanInterest(loan.principal), 0);
   const available = player.cash - reserve - obligations;
   const sites = game.deeds.flatMap((deed, index) => deed?.owner === player.id && !deed.mortgaged ? [index] : []);
-  const preferredSite = [...sites].sort((a, b) => BOARD[b].price - BOARD[a].price)[0];
-  if (!company && preferredSite !== undefined) {
-    const opening = options.find(({ type, index }) => type === 'foundCompany' && index === preferredSite);
-    if (opening && available >= opening.cost) {
-      const { demand } = game.business.market;
-      const siteSector = sectorOf(preferredSite);
-      const sector = demand[siteSector] === Math.max(...demand) ? siteSector : demand.indexOf(Math.max(...demand));
-      return { ...opening, sector, companyType: available >= IPO_MIN_CAPITAL ? 'public' : 'private' };
-    }
+  const opening = options.filter(({ type }) => type === 'foundCompany')
+    .sort((a, b) => BOARD[b.index].price - BOARD[a.index].price)[0];
+  if (opening && available >= opening.cost) {
+    const { demand } = game.business.market;
+    const siteSector = sectorOf(opening.index);
+    const sector = demand[siteSector] === Math.max(...demand) ? siteSector : demand.indexOf(Math.max(...demand));
+    const companyType = opening.canList && available >= IPO_MIN_CAPITAL ? 'public' : 'private';
+    return { ...opening, sector, companyType };
+  }
+  if (!companies.length && sites.length) {
     const need = COMPANY_COSTS[0] - available;
     if (need > 0 && !loans.length) {
       const loan = options.find(({ type, max }) => type === 'borrow' && max >= need);
       if (loan) return { ...loan, amount: Math.max(loan.min, need) };
     }
   }
-  const expansion = options.find(({ type }) => type === 'expandCompany');
-  if (expansion && company.lastResult?.net >= 24) {
+  for (const expansion of options.filter(({ type }) => type === 'expandCompany')) {
+    const company = companyAt(game, expansion.index);
+    if (!(company.lastResult?.net >= 24)) continue;
     const investmentCash = company.type === 'public' ? game.business.market.quotes[company.ticker].capital : available;
     if (investmentCash >= expansion.cost + 100) return expansion;
   }
