@@ -1,7 +1,7 @@
 import { BOARD, PEOPLE } from './board.js';
 import { debtShortfall } from './debt.js';
 import {
-  INITIAL_SHARES, IPO_MAX_PRICE, IPO_MAX_SHARES, IPO_MIN_PRICE, SECTORS, applyMarketAction, closeMarketAccount,
+  INITIAL_SHARES, IPO_MAX_PRICE, IPO_MAX_SHARES, IPO_MIN_PRICE, MARKET_LISTING_COUNT, SECTORS, applyMarketAction, closeMarketAccount,
   createMarket, listCompany, markMarket, marketActions, marketNetWorth, migrateMarket, validMarket,
 } from './market.js';
 import { dividendActions, payDividend } from './dividends.js';
@@ -258,7 +258,7 @@ export function validBusiness(game) {
   return data.companies.every((list, id) => list.every((company) => (
     company && holdsSite(company.site, id) && sectorOf(company.site) >= 0 &&
     between(company.sector, 0, SECTORS.length - 1) && (company.type === 'private' ? company.ticker === undefined :
-      company.type === 'public' && between(company.ticker, 10, data.market.quotes.length - 1) &&
+      company.type === 'public' && between(company.ticker, MARKET_LISTING_COUNT, data.market.quotes.length - 1) &&
         data.market.quotes[company.ticker].owner === id && data.market.quotes[company.ticker].sector === company.sector) &&
     between(company.level, 1, COMPANY_COSTS.length) && between(company.openedRound, 1, game.round) &&
     between(company.visits, 0, Number.MAX_SAFE_INTEGER) &&

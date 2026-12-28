@@ -36,6 +36,7 @@ const MARKET_COMPANIES = [
   'An Thịnh', 'Tín Việt', 'Phương Nam', 'Đông Thành', 'Đại Phát',
   'Hưng Long', 'Bình Minh', 'Tân Việt', 'Hải Âu', 'Lam Sơn',
 ];
+export const MARKET_LISTING_COUNT = MARKET_COMPANIES.length;
 
 function quoteFor({ name, symbol, sector, price, round, owner = null, issued, available = issued }) {
   return {
@@ -64,6 +65,26 @@ export function createMarket(seats, random = Math.random, round = 1) {
     newsIndex: null,
     demand: SECTORS.map(() => 0),
   };
+}
+
+export function upgradeOpeningMarketSupply(game) {
+  if (game.round !== 1 || !game.business) return false;
+  const supply = game.players.length * MARKET_SHARES_PER_PLAYER;
+  const quotes = game.business.market.quotes.slice(0, MARKET_LISTING_COUNT);
+  let changed = false;
+  for (const quote of quotes) {
+    const added = supply - quote.issued;
+    if (quote.owner !== null || added <= 0) continue;
+    const capital = Math.round(added * quote.price);
+    const openingCapital = quote.dividendOpeningCapital ?? Math.max(1, quote.capital - quote.profit);
+    if (!Number.isSafeInteger(quote.capital + capital) || !Number.isSafeInteger(openingCapital + capital)) continue;
+    quote.issued += added;
+    quote.available += added;
+    quote.capital += capital;
+    quote.dividendOpeningCapital = openingCapital + capital;
+    changed = true;
+  }
+  return changed;
 }
 
 export function listCompany(market, owner, name, sector, issued, price, round) {
@@ -353,7 +374,8 @@ const validPrice = (price) => Number.isFinite(price) && price > 0 && price <= IP
 
 export function validMarket(game) {
   const market = game.business.market;
-  if (!market || !Array.isArray(market.quotes) || !between(market.quotes.length, 10, 10 + game.players.length) ||
+  if (!market || !Array.isArray(market.quotes) ||
+    !between(market.quotes.length, MARKET_LISTING_COUNT, MARKET_LISTING_COUNT + game.players.length) ||
     !between(market.orders, 0, ORDER_LIMIT) ||
     (market.newsIndex !== null && !between(market.newsIndex, 0, NEWS.length - 1)) ||
     !Array.isArray(market.demand) || market.demand.length !== SECTORS.length ||

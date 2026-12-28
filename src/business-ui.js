@@ -4,7 +4,7 @@ import { DIVIDEND_LABELS, dividendTerms } from './dividends.js';
 import { netWorth } from './game.js';
 import {
   DIVIDEND_PERIOD, INITIAL_SHARES, IPO_MAX_PRICE, IPO_MAX_SHARES, IPO_MIN_PRICE, MAINTENANCE, MARGIN_RATE,
-  MARKET_FEE, ORDER_LIMIT, SECTORS, buyValue, marginInfo, marketNews, orderFee, sellValue,
+  MARKET_FEE, MARKET_LISTING_COUNT, ORDER_LIMIT, SECTORS, buyValue, marginInfo, marketNews, orderFee, sellValue,
 } from './market.js';
 import { portfolioEntries } from './portfolio.js';
 
@@ -118,28 +118,35 @@ function stocksPanel(game, options, money) {
   const open = game.current === 0 && game.phase === 'roll' && !game.doubles;
   const window = open ? `Còn ${ORDER_LIMIT - market.orders}/${ORDER_LIMIT} lệnh trong lượt này.` :
     'Sàn mở ở đầu lượt của bạn, trước lần tung đầu tiên.';
+  const cards = market.quotes.map((quote, index) => {
+    const { name, symbol, sector, nextDividend, available } = quote;
+    const emptySupply = index < MARKET_LISTING_COUNT ? 'Hết cổ phiếu trên sàn' : 'Kho sàn trống, chờ cổ phiếu được bán lên sàn';
+    const supply = available ? `${available.toLocaleString('vi-VN')} cổ phiếu có thể mua` : emptySupply;
+    const margin = marginInfo(market, 0, index);
+    const holding = market.holdings[0][index] + (margin?.shares ?? 0);
+    const actions = options.filter((option) => option.market && option.index === index);
+    return `<li class="business-card"><div class="business-line">
+      <div class="quote-name"><b>${symbol}</b><strong>${name}</strong>${historyChart(quote, symbol)}</div>
+      <div class="quote-price"><strong>${money(quote.price)}</strong>
+      <small class="${quote.change < 0 ? 'quote-down' : 'quote-up'}">${quote.change > 0 ? '+' : ''}${quote.change.toLocaleString('vi-VN')}%</small></div>
+    </div>
+    <p class="business-caption">${SECTORS[sector].name} · ${supply} · Cổ tức vòng ${nextDividend}</p>
+    ${quote.lastDividend?.type === 'dividendStock' && quote.lastDividend.round === game.round ?
+      '<p class="business-caption">Giá tham chiếu đã điều chỉnh sau khi phát cổ tức cổ phiếu. Phần trăm bên trên là biến động thị trường.</p>' : ''}
+    <p class="business-caption">Bạn sở hữu ${holding} cổ phiếu${margin ? ` · Ký quỹ ${margin.shares} cổ phiếu · Dư nợ ${money(margin.debt)} · Tỷ lệ vốn ${margin.ratio}%` : ''}</p>
+    ${margin?.shortfall ? `<p class="business-alert">Thiếu ${money(margin.shortfall)} ký quỹ. Bổ sung vốn trước khi tung để tránh bán bắt buộc.</p>` : ''}
+    ${actions.length ? `<div class="business-actions">${actions.map((option) => orderButton(option)).join('')}</div>` : ''}
+    </li>`;
+  });
+  const marketCards = cards.slice(0, MARKET_LISTING_COUNT);
+  const playerCards = cards.slice(MARKET_LISTING_COUNT);
   return `<p class="business-news">${marketNews(market)}</p>
     <p class="business-caption">${market.quotes.length} mã niêm yết. Giá cập nhật mỗi vòng. Cổ tức tính theo số cổ bạn giữ tại kỳ chốt, cứ ${DIVIDEND_PERIOD} vòng một lần.</p>
     <p class="business-caption">${window} Phí ${MARKET_FEE}% mỗi lệnh. Lãi ký quỹ ${MARGIN_RATE}%/vòng, ngưỡng duy trì ${MAINTENANCE}%.</p>
-    <ul class="business-list">${market.quotes.map((quote, index) => {
-      const { name, symbol, sector, nextDividend, available } = quote;
-      const supply = available ? `${available.toLocaleString('vi-VN')} cổ phiếu có thể mua` : 'Hết cổ phiếu trên sàn';
-      const margin = marginInfo(market, 0, index);
-      const holding = market.holdings[0][index] + (margin?.shares ?? 0);
-      const actions = options.filter((option) => option.market && option.index === index);
-      return `<li class="business-card"><div class="business-line">
-        <div class="quote-name"><b>${symbol}</b><strong>${name}</strong>${historyChart(quote, symbol)}</div>
-        <div class="quote-price"><strong>${money(quote.price)}</strong>
-        <small class="${quote.change < 0 ? 'quote-down' : 'quote-up'}">${quote.change > 0 ? '+' : ''}${quote.change.toLocaleString('vi-VN')}%</small></div>
-      </div>
-      <p class="business-caption">${SECTORS[sector].name} · ${supply} · Cổ tức vòng ${nextDividend}</p>
-      ${quote.lastDividend?.type === 'dividendStock' && quote.lastDividend.round === game.round ?
-        '<p class="business-caption">Giá tham chiếu đã điều chỉnh sau khi phát cổ tức cổ phiếu. Phần trăm bên trên là biến động thị trường.</p>' : ''}
-      <p class="business-caption">Sở hữu ${holding} cổ phiếu${margin ? ` · Ký quỹ ${margin.shares} cổ phiếu · Dư nợ ${money(margin.debt)} · Tỷ lệ vốn ${margin.ratio}%` : ''}</p>
-      ${margin?.shortfall ? `<p class="business-alert">Thiếu ${money(margin.shortfall)} ký quỹ. Bổ sung vốn trước khi tung để tránh bán bắt buộc.</p>` : ''}
-      ${actions.length ? `<div class="business-actions">${actions.map((option) => orderButton(option)).join('')}</div>` : ''}
-      </li>`;
-    }).join('')}</ul>`;
+    <h3 class="business-subhead">Mã có sẵn đầu ván</h3>
+    <ul class="business-list">${marketCards.join('')}</ul>
+    ${playerCards.length ? `<h3 class="business-subhead">Mã do người chơi niêm yết</h3>
+      <ul class="business-list">${playerCards.join('')}</ul>` : ''}`;
 }
 
 function portfolioPanel(game, _options, money) {

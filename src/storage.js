@@ -2,6 +2,7 @@ import { BOARD, DECKS, LEGACY_TILES, MAX_LEVEL } from './board.js';
 import { SAVE_VERSION, buildCost, createGame, districts, stock } from './game.js';
 import { migrateBusiness, validBusiness } from './business.js';
 import { validCashBalance } from './debt.js';
+import { upgradeOpeningMarketSupply } from './market.js';
 
 const GAME_KEY = 'pho-phuong.game.v2';
 const LEGACY_KEY = 'pho-phuong.game';
@@ -135,9 +136,13 @@ function migrate(old) {
 
 export function restoreGame() {
   const game = read(GAME_KEY);
-  if (validGame(game)) return game;
+  if (validGame(game)) {
+    if (upgradeOpeningMarketSupply(game)) saveGame(game);
+    return game;
+  }
   if (game?.version === SAVE_VERSION && between(game.round, 1, Number.MAX_SAFE_INTEGER - 3) &&
     migrateBusiness(game) && validGame(game)) {
+    upgradeOpeningMarketSupply(game);
     saveGame(game);
     return game;
   }

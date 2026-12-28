@@ -635,6 +635,38 @@ test('an existing listed company is migrated with its ticker and portfolio', () 
   }
 });
 
+test('round-one saves upgrade the starting supply without refilling shares already bought or listed by players', () => {
+  const game = listedGame();
+  game.current = 1;
+  const expected = play(game, { type: 'buyStock', index: 0, amount: 9 });
+  const old = structuredClone(expected);
+  const oldQuotes = old.business.market.quotes.slice(0, ticker);
+  for (const quote of oldQuotes) {
+    quote.issued -= 400;
+    quote.available -= 400;
+    quote.capital -= 400 * quote.price;
+    quote.dividendOpeningCapital -= 400 * quote.price;
+  }
+  const previous = globalThis.localStorage;
+  let encoded = JSON.stringify(old);
+  globalThis.localStorage = { getItem: () => encoded, setItem: (_, serialized) => { encoded = serialized; } };
+  try {
+    const restored = restoreGame();
+    assert.deepEqual(restored, expected);
+    assert.equal(restored.business.market.quotes[0].available, 491);
+    assert.equal(restored.business.market.quotes[ticker].available, 0);
+    assert.deepEqual(JSON.parse(encoded), restored);
+    assert.deepEqual(restoreGame(), restored);
+
+    const ongoing = { ...old, round: 2 };
+    encoded = JSON.stringify(ongoing);
+    assert.deepEqual(restoreGame(), ongoing);
+  } finally {
+    if (previous === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = previous;
+  }
+});
+
 test('a 1:1 stock dividend doubles a founder position and halves its price', () => {
   let game = listedGame();
   for (let i = 0; i < 3; i++) game = closeRound(game);
