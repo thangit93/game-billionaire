@@ -44,7 +44,7 @@ Bot dự trữ tiền dựa vào tiền thuê dự kiến và kỳ hạn trả n
 
 Bot chạy mạng chấm điểm `32 → 16 → 1` ngay trong mô-đun WebAssembly. Mạng dùng 545 tham số Float32 và SIMD để chấm một nhóm lựa chọn mua đất, đấu giá tài sản, xây hoặc chuộc đất trong một lần gọi. JavaScript chuẩn bị dữ liệu từ trạng thái công khai của ván. Game kiểm tra lại nước đi đã chọn, và bot dùng luật sẵn có cho các pha khác hoặc khi điểm giữa hai lựa chọn quá gần nhau.
 
-Trọng số được huấn luyện ngoại tuyến bằng các ván tự chơi có hạt giống cố định và mô phỏng tối đa hai vòng tiếp theo cho mỗi lựa chọn. Tập kiểm tra được tách theo ván. Để sinh lại `engine/bot-weights.h`, chạy `npm run train:bot` với bản `assets/risk.wasm` có sẵn rồi dựng lại WebAssembly.
+Trọng số được huấn luyện ngoại tuyến bằng các ván tự chơi có hạt giống cố định và mô phỏng tối đa hai vòng tiếp theo cho mỗi lựa chọn. Cứ năm ván thì dành một ván cho tập kiểm tra. Chạy `npm run train:bot -- 1250` để sinh lại `engine/bot-weights.h` từ 1.000 ván huấn luyện và 250 ván kiểm tra, rồi dựng lại WebAssembly. Lệnh huấn luyện dùng bản `assets/risk.wasm` có sẵn.
 
 Dựng lại bằng LLVM Clang hỗ trợ đích `wasm32` cùng LLD.
 

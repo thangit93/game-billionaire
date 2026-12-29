@@ -1,18 +1,20 @@
 import { readFile, writeFile } from 'node:fs/promises';
+import { availableParallelism } from 'node:os';
+import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import { BOARD, PEOPLE } from '../src/board.js';
 import { createRuleBasedBot } from '../src/bot.js';
 import { BOT_FEATURE_COUNT, MODEL_CONFIDENCE_MARGIN, propertyDecision } from '../src/bot-model.js';
 import { actorId, createGame, legalActions, matchesAction, netWorth, play, rentAt } from '../src/game.js';
-import { compileRisk } from '../src/risk.js';
+import { compileEngine } from '../src/risk.js';
 
 const WIDTH = BOT_FEATURE_COUNT;
 const HIDDEN = 16;
 const ROLLOUTS = 4;
 const VALUE_SCALE = 200;
-const MATCHES = Number(process.argv[2] ?? 60);
+const MATCHES = workerData?.matches ?? Number(process.argv[2] ?? 60);
 if (!Number.isInteger(MATCHES) || MATCHES < 10) throw new Error('Cần ít nhất 10 ván mô phỏng.');
 
-const risk = await compileRisk(await readFile(new URL('../assets/risk.wasm', import.meta.url)));
+const { projectedRisk: risk, scoreActions } = await compileEngine(await readFile(new URL('../assets/risk.wasm', import.meta.url)));
 const rules = createRuleBasedBot(risk);
 // Seat zero is controlled by the same policy during offline self-play.
 Object.assign(PEOPLE[0], { reserve: 135, buildBias: 1.1 });
@@ -33,6 +35,13 @@ function choose(game, options) {
   if (options.some((option) => matchesAction(option, action))) return action;
   const fallback = options.find(({ index }) => index === undefined) ?? options[0];
   return fallback.min === undefined ? fallback : { ...fallback, amount: fallback.min };
+}
+
+function simulate(game, action, random) {
+  const next = play(game, action, random);
+  // The policy and labels read game state, so avoid copying a growing event log in each rollout.
+  next.log.length = 0;
+  return next;
 }
 
 function positionValue(game, id) {
@@ -65,10 +74,10 @@ function targetValues(game, { choices }) {
     for (const deck of Object.values(hidden.decks)) shuffle(deck, cards);
     for (let i = 0; i < choices.length; i++) {
       const random = seeded(seed + 1);
-      let state = play(hidden, choices[i], random);
+      let state = simulate(hidden, choices[i], random);
       for (let step = 0; step < 50 && state.round < game.round + 2 && state.phase !== 'finished'; step++) {
         if (state.players[id].out) break;
-        state = play(state, choose(state, legalActions(state)), random);
+        state = simulate(state, choose(state, legalActions(state)), random);
       }
       scores[i] += positionValue(state, id);
     }
@@ -76,33 +85,53 @@ function targetValues(game, { choices }) {
   return scores.map((score) => Math.max(-4, Math.min(4, (score - scores[0]) / (ROLLOUTS * VALUE_SCALE))));
 }
 
-function collect() {
+function collectMatch(match) {
+  const random = seeded(17377 + match * 11741);
+  const sampler = seeded(82973 + match * 7127);
+  const groups = [];
+  let game = createGame([4, 6, 8][match % 3], random, match % 2 ? 'business' : 'classic');
+  for (let step = 0; step < 1400 && game.phase !== 'finished' && game.round <= 32 && groups.length < 24; step++) {
+    const actions = legalActions(game);
+    let action = choose(game, actions);
+    if (sampler() < 0.22) {
+      const decision = propertyDecision(game, actions, action, risk);
+      if (decision) {
+        groups.push({ features: decision.features, labels: targetValues(game, decision) });
+        if (sampler() < 0.18) action = decision.choices[Math.floor(sampler() * decision.choices.length)];
+      }
+    }
+    const deal = action.type === 'end' ? rules.suggestTrade(game) : null;
+    game = simulate(deal ?? game, action, random);
+  }
+  return groups;
+}
+
+async function collect() {
+  const workers = Math.min(MATCHES, 6, Math.max(1, availableParallelism() - 1));
+  const matches = new Array(MATCHES);
+  let completed = 0;
+  let decisions = 0;
+  console.log(`Mô phỏng bằng ${workers} luồng.`);
+  await Promise.all(Array.from({ length: workers }, (_, offset) => new Promise((resolve, reject) => {
+    const from = Math.floor(offset * MATCHES / workers);
+    const to = Math.floor((offset + 1) * MATCHES / workers);
+    const worker = new Worker(new URL(import.meta.url), { workerData: { matches: MATCHES, from, to } });
+    worker.on('message', ({ match, groups }) => {
+      matches[match] = groups;
+      decisions += groups.length;
+      completed++;
+      if (completed % 25 === 0 || completed === MATCHES) {
+        console.log(`Mô phỏng ${completed}/${MATCHES} ván, thu ${decisions} tình huống.`);
+      }
+    });
+    worker.once('error', reject);
+    worker.once('exit', (code) => code === 0 ? resolve() : reject(new Error(`Luồng mô phỏng dừng với mã ${code}.`)));
+  })));
+  if (completed !== MATCHES) throw new Error(`Chỉ mô phỏng được ${completed}/${MATCHES} ván.`);
+
   const training = [];
   const validation = [];
-  for (let match = 0; match < MATCHES; match++) {
-    const random = seeded(17377 + match * 11741);
-    const sampler = seeded(82973 + match * 7127);
-    const groups = match % 5 === 0 ? validation : training;
-    let game = createGame([4, 6, 8][match % 3], random, match % 2 ? 'business' : 'classic');
-    let picked = 0;
-    for (let step = 0; step < 1400 && game.phase !== 'finished' && game.round <= 32 && picked < 24; step++) {
-      const actions = legalActions(game);
-      let action = choose(game, actions);
-      if (sampler() < 0.22) {
-        const decision = propertyDecision(game, actions, action, risk);
-        if (decision) {
-          groups.push({ features: decision.features, labels: targetValues(game, decision) });
-          picked++;
-          if (sampler() < 0.18) action = decision.choices[Math.floor(sampler() * decision.choices.length)];
-        }
-      }
-      const deal = action.type === 'end' ? rules.suggestTrade(game) : null;
-      game = play(deal ?? game, action, random);
-    }
-    if ((match + 1) % 10 === 0 || match + 1 === MATCHES) {
-      console.log(`Mô phỏng ${match + 1}/${MATCHES} ván, thu ${training.length + validation.length} tình huống.`);
-    }
-  }
+  matches.forEach((groups, match) => (match % 5 === 0 ? validation : training).push(...groups));
   return { training, validation };
 }
 
@@ -144,12 +173,12 @@ function train(groups) {
   return { weights, bias, output, intercept, predict };
 }
 
-function validate(model, groups) {
+function validate(name, predictBatch, groups) {
   let changed = 0;
   let improved = 0;
   let total = 0;
   for (const { features, labels } of groups) {
-    const scores = features.map(model.predict);
+    const scores = predictBatch(features);
     const best = scores.indexOf(Math.max(...scores));
     if (scores[best] <= scores[0] + MODEL_CONFIDENCE_MARGIN) continue;
     changed++;
@@ -157,6 +186,7 @@ function validate(model, groups) {
     total += labels[best] * VALUE_SCALE;
   }
   console.log(JSON.stringify({
+    model: name,
     validationDecisions: groups.length,
     changed,
     improved,
@@ -178,7 +208,15 @@ static const float output_bias = ${literal(model.intercept)};
 `;
 }
 
-const { training, validation } = collect();
-const model = train(training);
-validate(model, validation);
-await writeFile(new URL('../engine/bot-weights.h', import.meta.url), exportHeader(model));
+if (isMainThread) {
+  const { training, validation } = await collect();
+  console.log(`Huấn luyện trên ${training.length} tình huống, kiểm tra trên ${validation.length} tình huống.`);
+  const model = train(training);
+  if (scoreActions) validate('current-wasm', scoreActions, validation);
+  validate('new', (rows) => rows.map(model.predict), validation);
+  await writeFile(new URL('../engine/bot-weights.h', import.meta.url), exportHeader(model));
+} else {
+  for (let match = workerData.from; match < workerData.to; match++) {
+    parentPort.postMessage({ match, groups: collectMatch(match) });
+  }
+}
