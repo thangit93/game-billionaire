@@ -5,7 +5,7 @@ import {
   auctionBankDeed, canAuctionBankDeed,
 } from './game.js';
 import { chooseBotAction, createRuleBasedBot } from './bot.js';
-import { COMPANY_COSTS, COMPANY_TYPES, businessActions, companyAt, companyFormation, titleCommitment } from './business.js';
+import { COMPANY_COSTS, COMPANY_SITE_LEVELS, COMPANY_TYPES, businessActions, companyAt, companyFormation, titleCommitment } from './business.js';
 import { BUSINESS_TABS, businessDashboard, businessOrderPreview } from './business-ui.js';
 import { DIVIDEND_LABELS, dividendPreview } from './dividends.js';
 import { SECTORS, marginInfo } from './market.js';
@@ -560,15 +560,23 @@ function formationAction(form) {
 businessDialog.addEventListener('input', (event) => {
   const form = event.target.form;
   if (form?.id === 'company-formation') {
+    const site = Number(form.elements.index.value);
+    const option = businessActions(game, 0).find(({ type, index }) => type === 'foundCompany' && index === site);
+    const companyType = form.elements.companyType;
+    const listing = companyType.querySelector('option[value="public"]');
+    listing.disabled = !(option && companyFormation(option, { companyType: 'public' }));
+    const resetToPrivate = listing.disabled && companyType.value === 'public';
+    if (resetToPrivate) companyType.value = 'private';
     const action = formationAction(form);
     const listed = action.companyType === 'public';
     form.querySelector('[data-ipo-fields]').hidden = !listed;
     form.elements.shares.disabled = form.elements.issuePrice.disabled = !listed;
-    const option = businessActions(game, 0).find(({ type, index }) => type === action.type && index === action.index);
     const formation = option && companyFormation(option, action);
     form.querySelector('[type="submit"]').disabled = !formation;
     const capital = listed ? action.shares * action.issuePrice : COMPANY_COSTS[0];
-    byId('company-formation-estimate').textContent = !Number.isFinite(capital) ? 'Nhập số cổ phiếu và giá phát hành.' :
+    byId('company-formation-estimate').textContent = resetToPrivate ?
+      `Đã chọn Công ty TNHH. Trụ sở công ty cổ phần cần nhà cấp ${COMPANY_SITE_LEVELS.public} trở lên. Vốn thành lập ${money(capital)}.` :
+      !Number.isFinite(capital) ? 'Nhập số cổ phiếu và giá phát hành.' :
       `Vốn thành lập ${money(capital)}.${formation ? (listed ? ` Bạn nắm giữ toàn bộ ${action.shares} cổ phiếu. Kho sàn ban đầu có 0 cổ.` : '') :
         capital > game.players[0].cash ? ` Thiếu ${money(capital - game.players[0].cash)} tiền mặt.` : ' Kiểm tra số cổ phiếu và giá phát hành.'}`;
     return;

@@ -22,20 +22,26 @@ const bot = createRuleBasedBot(() => 0);
 function own(game, owner, ...sites) {
   sites.forEach((site) => { game.deeds[site] = { owner, level: 0, mortgaged: false }; });
 }
+function developedSite(game, owner, index, level = 1) {
+  own(game, owner, index);
+  game.deeds[index].level = level;
+}
 function closeRound(game, random = rng) {
   return play({ ...game, current: game.players.length - 1, phase: 'end', doubles: 0 }, { type: 'end' }, random);
 }
 
-test('business is opt-in and headquarters require a clean title', () => {
+test('business is opt-in and a private company first needs a house on its own land', () => {
   const classic = createGame(4, rng);
   own(classic, 0, 1);
   assert.ok(!legalActions(classic).some(({ business }) => business));
   const game = newBusiness();
   assert.throws(() => play(game, { type: 'foundCompany', index: 1 }), /không hợp lệ/);
-  own(game, 0, 1);
-  assert.equal(legalActions(game).find(({ type }) => type === 'foundCompany').cost, 250);
-  const company = play(game, { type: 'foundCompany', index: 1 });
-  assert.equal(company.players[0].cash, 1250);
+  own(game, 0, ...districts.old);
+  assert.throws(() => play(game, { type: 'foundCompany', index: 1 }), /không hợp lệ/);
+  const built = manage(game, 0, { type: 'build', index: 1 });
+  assert.equal(legalActions(built).find(({ type }) => type === 'foundCompany').cost, 250);
+  const company = play(built, { type: 'foundCompany', index: 1 });
+  assert.equal(company.players[0].cash, built.players[0].cash - 250);
   assert.deepEqual(company.business.companies[0], [{ site: 1, type: 'private', sector: 0, level: 1, openedRound: 1, visits: 0, lastResult: null }]);
   assert.ok(!tradeable(company, 0).includes(1));
   assert.equal(tradeRestriction(company, 1), 'Đang là trụ sở công ty');
@@ -44,7 +50,7 @@ test('business is opt-in and headquarters require a clean title', () => {
 
 test('a company settles after a full operating round and can expand or liquidate', () => {
   let game = newBusiness();
-  own(game, 0, 1);
+  developedSite(game, 0, 1);
   game = play(game, { type: 'foundCompany', index: 1 });
   game = closeRound(game);
   assert.equal(game.business.companies[0][0].lastResult, null);
@@ -59,7 +65,8 @@ test('a company settles after a full operating round and can expand or liquidate
   const sale = play(game, { type: 'closeCompany', index: 1 });
   assert.deepEqual(sale.business.companies[0], []);
   assert.equal(sale.players[0].cash, game.players[0].cash + 215);
-  assert.ok(tradeable(sale, 0).includes(1));
+  assert.equal(tradeRestriction(sale, 1), 'Đang có công trình');
+  assert.ok(tradeable(manage(sale, 0, { type: 'sell', index: 1 }), 0).includes(1));
 });
 
 test('loans preserve rent, block duplicate collateral and add interest and maturity invoice', () => {
@@ -168,7 +175,7 @@ test('a recovered property retains its house through an unsold auction and the n
 
 test('the bot finances a company and repays when funds permit', async () => {
   let game = newBusiness();
-  own(game, 1, BOARD.length - 1);
+  developedSite(game, 1, BOARD.length - 1);
   game.current = 1;
   game.players[1].cash = 280;
   let action = await chooseBotAction(bot, game);
@@ -309,7 +316,7 @@ const ticker = 10;
 
 function listedGame() {
   const game = newBusiness();
-  own(game, 0, 1);
+  developedSite(game, 0, 1, 3);
   return play(game, publicFormation);
 }
 
@@ -318,12 +325,16 @@ function sellAndEndTurn(game, amount) {
   return play({ ...sold, phase: 'end' }, { type: 'end' }, rng);
 }
 
-test('company type and sector are independent of headquarters and IPO requires 1000 xu', () => {
+test('listing requires house level three and 1000 xu, with an independent choice of sector', () => {
   const game = newBusiness();
-  own(game, 0, 1);
+  developedSite(game, 0, 1, 1);
   const privateGame = play(game, { ...publicFormation, companyType: 'private', sector: 1 });
   assert.equal(privateGame.business.companies[0][0].sector, 1);
   assert.equal(privateGame.business.market.quotes.length, 10);
+  assert.throws(() => play(game, publicFormation), /không hợp lệ/);
+  game.deeds[1].level = 2;
+  assert.throws(() => play(game, publicFormation), /không hợp lệ/);
+  game.deeds[1].level = 3;
   for (const choice of [{ sector: 3 }, { shares: 99 }, { issuePrice: 9 }, { shares: 101, issuePrice: 15 }]) {
     assert.throws(() => play(game, { ...publicFormation, ...choice }), /không hợp lệ/);
   }
@@ -342,28 +353,35 @@ test('company type and sector are independent of headquarters and IPO requires 1
   assert.equal(netWorth(listed, 0), netWorth(game, 0));
   assert.ok(!legalActions(listed).some(({ type, index }) => type === 'buyStock' && index === ticker));
   assert.ok(validBusiness(listed));
+  for (const level of [4, 5]) {
+    game.deeds[1].level = level;
+    assert.equal(play(game, publicFormation).business.companies[0][0].type, 'public');
+  }
 });
 
 test('several private companies operate independently alongside a single public company', () => {
   let game = newBusiness();
-  own(game, 0, 1, 2, 4, 5);
+  developedSite(game, 0, 1);
+  developedSite(game, 0, 2);
+  developedSite(game, 0, 4, 3);
+  developedSite(game, 0, 7, 3);
   game.players[0].cash = 2800;
   game = play(game, { type: 'foundCompany', index: 1 });
   game = play(game, { type: 'foundCompany', index: 2 });
   assert.throws(() => play(game, { type: 'foundCompany', index: 1 }), /không hợp lệ/);
   game = play(game, { ...publicFormation, index: 4 });
-  assert.throws(() => play(game, { ...publicFormation, index: 5 }), /không hợp lệ/);
-  game = play(game, { type: 'foundCompany', index: 5 });
+  assert.throws(() => play(game, { ...publicFormation, index: 7 }), /không hợp lệ/);
+  game = play(game, { type: 'foundCompany', index: 7 });
   assert.deepEqual(game.business.companies[0].map(({ site, type }) => [site, type]),
-    [[1, 'private'], [2, 'private'], [4, 'public'], [5, 'private']]);
-  assert.ok([1, 2, 4, 5].every((index) => !tradeable(game, 0).includes(index)));
+    [[1, 'private'], [2, 'private'], [4, 'public'], [7, 'private']]);
+  assert.ok([1, 2, 4, 7].every((index) => !tradeable(game, 0).includes(index)));
   game = play(game, { type: 'expandCompany', index: 2 });
   assert.deepEqual(game.business.companies[0].map(({ level }) => level), [1, 2, 1, 1]);
   game = closeRound(closeRound(game));
   assert.ok(game.business.companies[0].every(({ lastResult }) => lastResult.round === 2));
   game = play(game, { type: 'closeCompany', index: 2 });
-  assert.deepEqual(game.business.companies[0].map(({ site }) => site), [1, 4, 5]);
-  assert.ok(tradeable(game, 0).includes(2));
+  assert.deepEqual(game.business.companies[0].map(({ site }) => site), [1, 4, 7]);
+  assert.equal(tradeRestriction(game, 2), 'Đang có công trình');
   assert.ok(validBusiness(game));
 });
 
@@ -510,10 +528,14 @@ test('dividend deferral is limited to one period, accrues 10%, and restores mid-
 
 test('a bot founds a public company and chooses a dividend outside its board turn', async () => {
   let game = newBusiness();
-  own(game, 1, 5);
+  developedSite(game, 1, 37, 2);
   game.current = 1;
+  const privateOpening = await chooseBotAction(bot, game);
+  assert.equal(privateOpening.companyType, 'private');
+  developedSite(game, 1, 1, 3);
   const opening = await chooseBotAction(bot, game);
   assert.equal(opening.companyType, 'public');
+  assert.equal(opening.index, 1);
   game = play(game, opening);
   for (let i = 0; i < 3; i++) game = closeRound(game);
   assert.equal(game.current, 0);
@@ -526,7 +548,8 @@ test('a bot founds a public company and chooses a dividend outside its board tur
 test('legacy business saves keep the original quotes, holdings, margin, cash and private headquarters', () => {
   let game = newBusiness();
   own(game, 0, 5);
-  game = play(game, { type: 'foundCompany', index: 5 });
+  game.business.companies[0].push({ site: 5, type: 'private', sector: 1, level: 1, openedRound: 1, visits: 0, lastResult: null });
+  game.players[0].cash -= 250;
   game = play(game, { type: 'buyStock', index: 0, amount: 2 });
   game = play(game, { type: 'openMargin', index: 1, amount: 3 });
   const savedWorth = netWorth(game, 0);

@@ -18,6 +18,7 @@ const loanLimit = (index) => Math.floor(BOARD[index].price * LOAN_LTV / 100);
 export const loanInterest = (principal) => Math.ceil(principal * LOAN_RATE / 100);
 
 export const COMPANY_TYPES = { private: 'TNHH', public: 'Cổ phần' };
+export const COMPANY_SITE_LEVELS = { private: 1, public: 3 };
 export const IPO_MIN_CAPITAL = INITIAL_SHARES * IPO_MIN_PRICE;
 
 export function createBusiness(seats, random) {
@@ -79,14 +80,16 @@ export function businessActions(game, id) {
 
   const actions = [];
   const companies = business.companies[id];
-  const canList = !companies.some(({ type }) => type === 'public');
+  const canOpenPublic = !companies.some(({ type }) => type === 'public');
   const loans = business.loans[id];
   for (const [index, deed] of game.deeds.entries()) {
     if (deed?.owner !== id || deed.mortgaged) continue;
     if (!loans.some(({ site }) => site === index)) {
       actions.push({ type: 'borrow', index, min: 10, max: loanLimit(index) });
     }
-    if (managing && !companyAt(game, index) && sectorOf(index) >= 0 && player.cash >= COMPANY_COSTS[0]) {
+    if (managing && BOARD[index].district && deed.level >= COMPANY_SITE_LEVELS.private &&
+      !companyAt(game, index) && player.cash >= COMPANY_COSTS[0]) {
+      const canList = canOpenPublic && deed.level >= COMPANY_SITE_LEVELS.public;
       actions.push({ type: 'foundCompany', index, cost: COMPANY_COSTS[0], capitalLimit: player.cash, canList });
     }
   }

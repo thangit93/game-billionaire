@@ -1,6 +1,6 @@
 import { BOARD } from './board.js';
 import { debtShortfall } from './debt.js';
-import { COMPANY_COSTS, IPO_MIN_CAPITAL, companyAt, loanInterest, sectorOf } from './business.js';
+import { COMPANY_COSTS, COMPANY_SITE_LEVELS, IPO_MIN_CAPITAL, companyAt, loanInterest, sectorOf } from './business.js';
 import { dividendTerms } from './dividends.js';
 import { marginInfo, sharesToCure, stockProceeds } from './market.js';
 
@@ -91,17 +91,19 @@ export function chooseBusinessAction(game, player, actions, reserve) {
   }
   const obligations = dueSoon.reduce((sum, loan) => sum + loan.principal + loanInterest(loan.principal), 0);
   const available = player.cash - reserve - obligations;
-  const sites = game.deeds.flatMap((deed, index) => deed?.owner === player.id && !deed.mortgaged ? [index] : []);
-  const opening = options.filter(({ type }) => type === 'foundCompany')
-    .sort((a, b) => BOARD[b.index].price - BOARD[a.index].price)[0];
+  const sites = options.filter(({ type }) => type === 'foundCompany')
+    .sort((a, b) => BOARD[b.index].price - BOARD[a.index].price);
+  const listing = available >= IPO_MIN_CAPITAL ? sites.find(({ canList }) => canList) : undefined;
+  const opening = listing ?? sites[0];
   if (opening && available >= opening.cost) {
     const { demand } = game.business.market;
     const siteSector = sectorOf(opening.index);
     const sector = demand[siteSector] === Math.max(...demand) ? siteSector : demand.indexOf(Math.max(...demand));
-    const companyType = opening.canList && available >= IPO_MIN_CAPITAL ? 'public' : 'private';
+    const companyType = listing ? 'public' : 'private';
     return { ...opening, sector, companyType };
   }
-  if (!companies.length && sites.length) {
+  if (!companies.length && game.deeds.some((deed) =>
+    deed?.owner === player.id && !deed.mortgaged && deed.level >= COMPANY_SITE_LEVELS.private)) {
     const need = COMPANY_COSTS[0] - available;
     if (need > 0 && !loans.length) {
       const loan = options.find(({ type, max }) => type === 'borrow' && max >= need);

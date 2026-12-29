@@ -1,5 +1,8 @@
-import { BOARD } from './board.js';
-import { COMPANY_COSTS, COMPANY_TYPES, IPO_MIN_CAPITAL, LOAN_LTV, LOAN_RATE, LOAN_TERM, businessDebt, companyProjection, loanInterest } from './business.js';
+import { BOARD, LEVEL_LABELS } from './board.js';
+import {
+  COMPANY_COSTS, COMPANY_SITE_LEVELS, COMPANY_TYPES, IPO_MIN_CAPITAL, LOAN_LTV, LOAN_RATE, LOAN_TERM,
+  businessDebt, companyFormation, companyProjection, loanInterest,
+} from './business.js';
 import { DIVIDEND_LABELS, dividendTerms } from './dividends.js';
 import { netWorth } from './game.js';
 import {
@@ -28,11 +31,11 @@ function companyButton({ type, index, cost, proceeds }, money) {
 }
 
 function formationForm(game, sites, money) {
-  const canList = sites[0].canList && game.players[0].cash >= IPO_MIN_CAPITAL;
+  const canList = companyFormation(sites[0], { companyType: 'public' });
   return `<form class="business-card business-order" id="company-formation">
     <div class="business-form-grid">
       <label><span id="company-site-label">Trụ sở</span><select name="index" aria-labelledby="company-site-label">${sites.map(({ index }) =>
-        `<option value="${index}">${BOARD[index].name}</option>`).join('')}</select></label>
+        `<option value="${index}">${BOARD[index].name} · ${LEVEL_LABELS[game.deeds[index].level]}</option>`).join('')}</select></label>
       <label><span id="company-sector-label">Lĩnh vực</span><select name="sector" aria-labelledby="company-sector-label">${SECTORS.map(({ name }, sector) =>
         `<option value="${sector}">${name}</option>`).join('')}</select></label>
       <label><span id="company-type-label">Loại hình</span><select name="companyType" aria-labelledby="company-type-label">
@@ -54,8 +57,8 @@ function companyPanel(game, options, money) {
   const activeOrders = options.filter(({ type }) => Object.hasOwn(COMPANY_LABELS, type));
   const sites = options.filter(({ type }) => type === 'foundCompany');
   const formation = sites.length ? formationForm(game, sites, money) :
-    '<p class="business-empty">Bạn có thể mở công ty trong lượt của mình khi đủ vốn và có tài sản chưa thế chấp để đặt trụ sở mới.</p>';
-  return `<p class="business-caption">Công ty TNHH cần ${money(COMPANY_COSTS[0])}. Mỗi người có thể mở một Công ty Cổ phần với vốn từ ${money(IPO_MIN_CAPITAL)}.</p>
+    '<p class="business-empty">Bạn có thể mở công ty trong lượt của mình khi đủ vốn và có đất đã xây nhà, chưa thế chấp, chưa đặt trụ sở.</p>';
+  return `<p class="business-caption">Công ty TNHH cần nhà cấp ${COMPANY_SITE_LEVELS.private} trở lên và ${money(COMPANY_COSTS[0])}. Công ty cổ phần cần nhà cấp ${COMPANY_SITE_LEVELS.public} trở lên và vốn từ ${money(IPO_MIN_CAPITAL)}. Mỗi người mở tối đa một công ty cổ phần.</p>
     ${formation}
     ${companies[0].map((company) => companyCard(company, market,
       activeOrders.filter(({ index }) => index === company.site), money)).join('')}`;
