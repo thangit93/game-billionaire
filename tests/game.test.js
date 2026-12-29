@@ -6,11 +6,12 @@ import {
   actorId, createGame, districts, financeActions, legalActions, manage, play, rentAt, standings, stock, trade, tradeRestriction,
 } from '../src/game.js';
 import { chooseBotAction, createRuleBasedBot } from '../src/bot.js';
-import { compileRisk } from '../src/risk.js';
+import { BOT_FEATURE_COUNT, createModelBot } from '../src/bot-model.js';
+import { compileEngine } from '../src/risk.js';
 import { restoreGame } from '../src/storage.js';
 import { validCashBalance } from '../src/debt.js';
 
-const kernel = await compileRisk(await readFile(new URL('../assets/risk.wasm', import.meta.url)));
+const { projectedRisk: kernel, scoreActions } = await compileEngine(await readFile(new URL('../assets/risk.wasm', import.meta.url)));
 const bot = createRuleBasedBot(kernel);
 const dice = (first, second) => {
   const values = [(first - 0.5) / 6, (second - 0.5) / 6];
@@ -295,6 +296,44 @@ test('trading transfers cash and property atomically and rejects improved color 
   assert.throws(() => trade(game, { ...proposal, take: { ...take, assets: [2] } }), /không hợp lệ/);
 });
 
+test('bots offer to buy the player’s last plot in a color set before pursuing other properties', () => {
+  const game = setup();
+  own(game, 1, [2, 4, 23]);
+  own(game, 0, [1, 24]);
+  game.current = 1;
+  game.phase = 'end';
+
+  const offer = bot.suggestPlayerPurchase(game);
+  assert.equal(offer.from, 1);
+  assert.equal(offer.to, 0);
+  assert.deepEqual(offer.take.assets, [1]);
+  assert.ok(offer.give.cash > BOARD[1].price);
+  assert.equal(game.deeds[1].owner, 0);
+  assert.equal(game.players[0].cash, 1500);
+  assert.equal(bot.suggestTrade(game), null);
+  const accepted = trade(game, offer);
+  assert.equal(accepted.deeds[1].owner, 1);
+  assert.equal(accepted.players[0].cash, 1500 + offer.give.cash);
+  assert.equal(accepted.players[1].cash, 1500 - offer.give.cash);
+
+  game.deeds[1].mortgaged = true;
+  assert.notEqual(bot.suggestPlayerPurchase(game)?.take.assets[0], 1);
+  assert.throws(() => trade(game, offer), /không hợp lệ/);
+  game.players[1].cash = 100;
+  assert.equal(bot.suggestPlayerPurchase(game), null);
+});
+
+test('a bot seller asks a premium when a deal completes the buyer’s color set', () => {
+  const game = setup();
+  own(game, 1, [1]);
+  const proposal = { from: 0, to: 1, give: { assets: [], cash: 110, cards: [] }, take: { assets: [1], cash: 0, cards: [] } };
+  assert.equal(bot.acceptTrade({ before: game, after: trade(game, proposal), id: 1 }), true);
+  own(game, 0, [2, 4]);
+  assert.equal(bot.acceptTrade({ before: game, after: trade(game, proposal), id: 1 }), false);
+  const premium = { ...proposal, give: { ...proposal.give, cash: 200 } };
+  assert.equal(bot.acceptTrade({ before: game, after: trade(game, premium), id: 1 }), true);
+});
+
 test('WebAssembly matches an independent enumeration of projected exposure on 40 spaces', () => {
   const rents = BOARD.map((_, index) => index % 3 === 0 ? index * 7 : 0);
   const outcomes = Array.from({ length: 36 }, (_, index) => 2 + index % 6 + Math.floor(index / 6));
@@ -308,6 +347,39 @@ test('WebAssembly matches an independent enumeration of projected exposure on 40
   }
   assert.ok(Math.abs(kernel(rents) - expected) < 1e-8);
   assert.equal(kernel(Array(BOARD.length).fill(80)), 180);
+});
+
+test('the WebAssembly bot scores 32-feature actions as an independent batch', () => {
+  const neutral = Array(BOT_FEATURE_COUNT).fill(0);
+  const purchase = [...neutral];
+  purchase[0] = 1;
+  purchase[9] = 0.6;
+  const [a, b] = scoreActions([neutral, purchase]);
+  assert.ok(Number.isFinite(a) && Number.isFinite(b));
+  assert.notEqual(a, b);
+  assert.deepEqual(Array.from(scoreActions([purchase, neutral])), [b, a]);
+  assert.equal(scoreActions([[1]]), null);
+  assert.equal(scoreActions([[...neutral.slice(1), NaN]]), null);
+  assert.equal(kernel(Array(BOARD.length).fill(80)), 180);
+});
+
+test('the model can change a property decision and preserves the rules fallback', async () => {
+  const game = setup();
+  game.current = 1;
+  game.phase = 'buy';
+  game.players[1].position = 1;
+  const baseline = await chooseBotAction(bot, game);
+  assert.equal(baseline.type, 'buy');
+  const considered = createModelBot(kernel, (rows) => {
+    assert.equal(rows.length, 2);
+    assert.ok(rows.every((row) => row.length === BOT_FEATURE_COUNT && row.every(Number.isFinite)));
+    return [0, 1];
+  });
+  assert.deepEqual(await chooseBotAction(considered, game), { type: 'pass' });
+  assert.deepEqual(await chooseBotAction(createModelBot(kernel, () => [0, 0.01]), game), baseline);
+  const wasmBot = createModelBot(kernel, scoreActions);
+  const action = await chooseBotAction(wasmBot, game);
+  assert.doesNotThrow(() => play(game, action));
 });
 
 test('an async bot receives a detached observation and illegal proposals fall back safely', async () => {

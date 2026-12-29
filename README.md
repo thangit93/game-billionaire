@@ -20,7 +20,7 @@ Game chạy trên trình duyệt có WebAssembly SIMD. Tệp `assets/risk.wasm` 
 - Trên điện thoại, bảng thao tác tự hiện ở cạnh dưới khi đến lượt bạn. Có thể thu gọn bảng để xem toàn bộ bàn cờ rồi bấm **Mở bảng lượt chơi** để quay lại.
 - Khi không đủ tiền thanh toán, chọn **Khất nợ 3 vòng** để ngân hàng ứng phần thiếu và ghi số dư âm. Thu nhập tự bù số dư này. Các khoản khất tiếp theo dùng chung hạn gốc. Đầu vòng đến hạn, người chơi phải huy động đủ tiền hoặc phá sản.
 - Mở **Danh mục tài sản** hoặc bấm một ô trên bàn cờ để xem biểu giá thuê. Xây đều trong bộ màu cho đến khi có bốn nhà trên mỗi ô, rồi đổi từng ô sang khách sạn. Các mẫu 3D phân biệt từng cấp ngay trên bàn cờ.
-- Bán công trình, thế chấp hoặc chuộc tài sản trong danh mục. Dùng **Thương lượng** để trao đổi tiền, tài sản hoặc thẻ ra tù với bot.
+- Bán công trình, thế chấp hoặc chuộc tài sản trong danh mục. Dùng **Thương lượng** để trao đổi tiền, tài sản hoặc thẻ ra tù với bot. Bot cũng chủ động trả giá tài sản của bạn, ưu tiên ô giúp hoàn tất bộ màu. Chọn **Đồng ý bán** hoặc **Từ chối** khi nhận đề nghị.
 - Chọn **Tốc độ bot** để chuyển giữa 1×, 2× và 4×. Trình duyệt tự lưu ván. Ván từ bàn 28 ô được chuyển sang các vị trí tương ứng trên bàn 40 ô, giữ bản lưu cũ trong khóa riêng.
 
 Phố Phường triển khai các cơ chế của luật cờ tỷ phú cổ điển trên bàn cờ nguyên bản của dự án. [Tài liệu luật tham chiếu của Hasbro](https://instructions.hasbro.com/en-us/instruction/monopoly-board-game-classic-game-with-storage-tray-and-larger-tokens-family-games-8)
@@ -41,6 +41,10 @@ Bot dự trữ tiền dựa vào tiền thuê dự kiến và kỳ hạn trả n
 ## WebAssembly và bot
 
 `engine/risk.c` tính tiền thuê kỳ vọng từ ba lần tung xúc xắc kế tiếp. Mô-đun dùng SIMD để tính tổng có trọng số cho 40 ô. Bot dùng kết quả để dự trữ tiền khi mua, trả giá và nâng cấp. Dự báo tính bước đi trực tiếp theo xúc xắc và thuế.
+
+Bot chạy mạng chấm điểm `32 → 16 → 1` ngay trong mô-đun WebAssembly. Mạng dùng 545 tham số Float32 và SIMD để chấm một nhóm lựa chọn mua đất, đấu giá tài sản, xây hoặc chuộc đất trong một lần gọi. JavaScript chuẩn bị dữ liệu từ trạng thái công khai của ván. Game kiểm tra lại nước đi đã chọn, và bot dùng luật sẵn có cho các pha khác hoặc khi điểm giữa hai lựa chọn quá gần nhau.
+
+Trọng số được huấn luyện ngoại tuyến bằng các ván tự chơi có hạt giống cố định và mô phỏng tối đa hai vòng tiếp theo cho mỗi lựa chọn. Tập kiểm tra được tách theo ván. Để sinh lại `engine/bot-weights.h`, chạy `npm run train:bot` với bản `assets/risk.wasm` có sẵn rồi dựng lại WebAssembly.
 
 Dựng lại bằng LLVM Clang hỗ trợ đích `wasm32` cùng LLD.
 

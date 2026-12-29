@@ -4,12 +4,13 @@ import {
   districts, financeActions, manage, mortgageValue, redemptionCost, tradeable, tradeRestriction, trade,
   auctionBankDeed, canAuctionBankDeed,
 } from './game.js';
-import { chooseBotAction, createRuleBasedBot } from './bot.js';
+import { chooseBotAction } from './bot.js';
+import { createModelBot } from './bot-model.js';
 import { COMPANY_COSTS, COMPANY_SITE_LEVELS, COMPANY_TYPES, businessActions, companyAt, companyFormation, titleCommitment } from './business.js';
 import { BUSINESS_TABS, businessDashboard, businessOrderPreview } from './business-ui.js';
 import { DIVIDEND_LABELS, dividendPreview } from './dividends.js';
 import { SECTORS, marginInfo } from './market.js';
-import { loadRisk } from './risk.js';
+import { loadEngine } from './risk.js';
 import { canAnimate, diceTray, movePawn, revealConstruction, tossDice } from './motion.js';
 import { restoreGame, saveGame, restoreSettings, saveSettings } from './storage.js';
 import { availableCash, debtShortfall, OVERDRAFT_ROUNDS } from './debt.js';
@@ -54,6 +55,8 @@ let unreadLog = false;
 let audio;
 let engineState = 'loading';
 let turnDetailSelector;
+let incomingPurchase;
+let lastBotOfferRound;
 let businessTab = 'company';
 let businessOrder;
 let mobileTurnKey = '';
@@ -705,9 +708,13 @@ function schedule() {
     choosing = true;
     let action;
     let next;
+    let offer;
     try {
       action = await chooseBotAction(bot, snapshot);
-      if (action?.type === 'end') next = bot.suggestTrade(snapshot);
+      if (action?.type === 'end') {
+        if (lastBotOfferRound !== snapshot.round) offer = bot.suggestPlayerPurchase(snapshot);
+        if (!offer) next = bot.suggestTrade(snapshot);
+      }
     } catch (error) {
       console.error('Bot:', error);
       action = legalActions(snapshot)[0];
@@ -715,7 +722,11 @@ function schedule() {
       choosing = false;
     }
     if (action && game === snapshot && !isModalOpen()) {
-      apply(action, next ?? snapshot);
+      if (offer) {
+        lastBotOfferRound = snapshot.round;
+        incomingPurchase = { snapshot, offer };
+        showBotPurchase(offer);
+      } else apply(action, next ?? snapshot);
     } else schedule();
   }, wait / preferences.speed);
 }
@@ -727,9 +738,10 @@ async function startEngine() {
   engine.classList.remove('engine-ready');
   renderTurn();
   try {
-    bot = createRuleBasedBot(await loadRisk());
+    const { projectedRisk, scoreActions } = await loadEngine();
+    bot = createModelBot(projectedRisk, scoreActions);
     engineState = 'ready';
-    engine.innerHTML = '<i></i> WebAssembly';
+    engine.innerHTML = scoreActions ? '<i></i> WebAssembly · Model bot' : '<i></i> WebAssembly';
     engine.classList.add('engine-ready');
   } catch (error) {
     console.error(error);
@@ -900,6 +912,22 @@ function showTrade(id) {
     <button type="submit" class="button button-dark">Gửi đề nghị</button></div></form>`);
 }
 
+function showBotPurchase({ from, give, take }) {
+  const index = take.assets[0];
+  const tile = BOARD[index];
+  const completesSet = tile.district && districts[tile.district].every((site) =>
+    site === index || game.deeds[site]?.owner === from);
+  detail(`${PEOPLE[from].name} muốn mua tài sản`, '', `<dl class="stat-list">
+    <div><dt>Bạn bán</dt><dd>${tile.name}</dd></div>
+    <div><dt>Bạn nhận</dt><dd>${money(give.cash)}</dd></div></dl>
+    ${completesSet ? `<p class="detail-copy">Giao dịch này giúp ${PEOPLE[from].name} hoàn tất bộ màu ${DISTRICTS[tile.district].name}.</p>` : ''}
+    <p class="field-note" id="bot-offer-feedback" role="status"></p>
+    <div class="dialog-actions">
+      <button type="button" class="button button-outline" data-close>Từ chối</button>
+      <button type="button" class="button button-dark" data-accept-bot-offer>Đồng ý bán</button>
+    </div>`);
+}
+
 function showResults() {
   detail('Kết quả ván', `SAU ${game.round} VÒNG`, `${rankingHeading}<ol class="results-list">${standings(game).map(({ id, worth, out }, index) =>
     `<li><span class="player-rank"><span class="sr-only">Hạng </span>${index + 1}</span>${avatar(id)}
@@ -1006,6 +1034,19 @@ roster.addEventListener('click', (event) => {
 details.addEventListener('click', (event) => {
   const button = event.target.closest('button');
   if (!button) return;
+  if (button.matches('[data-accept-bot-offer]') && incomingPurchase?.snapshot === game) {
+    try {
+      const { offer } = incomingPurchase;
+      const updated = trade(game, offer);
+      incomingPurchase = undefined;
+      details.close();
+      apply({ type: 'end' }, updated);
+      byId('announcement').textContent = `Bạn đã bán ${BOARD[offer.take.assets[0]].name} cho ${PEOPLE[offer.from].name} với giá ${money(offer.give.cash)}.`;
+    } catch (error) {
+      byId('bot-offer-feedback').textContent = error.message;
+    }
+    return;
+  }
   if (button.matches('[data-inspect]')) {
     // Replace the visible detail in the same dialog without restarting the bot.
     inspectTile(Number(button.dataset.inspect));
@@ -1045,6 +1086,9 @@ details.addEventListener('click', (event) => {
   }
 });
 details.addEventListener('close', () => {
+  const declined = incomingPurchase;
+  incomingPurchase = undefined;
+  if (declined?.snapshot === game) apply({ type: 'end' });
   if (!turnDetailSelector) return;
   const target = turn.querySelector(turnDetailSelector) ?? turn.querySelector('button');
   turnDetailSelector = undefined;
@@ -1110,6 +1154,8 @@ byId('setup').addEventListener('submit', (event) => {
   event.preventDefault();
   const form = new FormData(event.currentTarget);
   game = createGame(Number(form.get('bots')), Math.random, form.get('mode'));
+  incomingPurchase = undefined;
+  lastBotOfferRound = undefined;
   mobileTurnKey = '';
   mobileTurnCollapsed = false;
   businessTab = 'company';

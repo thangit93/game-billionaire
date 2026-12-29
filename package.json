@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node scripts/serve.mjs",
     "test": "node --test",
+    "train:bot": "node scripts/train-bot.mjs",
     "build:wasm": "node scripts/build-wasm.mjs"
   },
   "engines": { "node": ">=20" }

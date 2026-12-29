@@ -1,6 +1,6 @@
 import { BOARD, PEOPLE, BAIL } from './board.js';
 import {
-  actorId, assetsOf, buildCost, districts, legalActions, matchesAction, redemptionCost, rentAt, trade, tradeable,
+  actorId, assetsOf, buildCost, districts, legalActions, matchesAction, redemptionCost, rentAt, trade, tradeRestriction,
 } from './game.js';
 import { chooseBusinessAction } from './business-bot.js';
 
@@ -21,6 +21,40 @@ function districtProgress(game, id, index) {
   const tile = BOARD[index];
   return assetsOf(game, id).filter((other) => other !== index && (tile.district ?
     BOARD[other].district === tile.district : BOARD[other].type === tile.type)).length;
+}
+
+function purchaseCandidates(game, buyer, fromPlayer) {
+  return BOARD.flatMap((tile, index) => {
+    const owner = game.deeds[index]?.owner;
+    if (owner === undefined || owner === buyer.id || (owner === 0) !== fromPlayer ||
+      (!fromPlayer && !tile.district) || tradeRestriction(game, index)) return [];
+    const progress = districtProgress(game, buyer.id, index);
+    if (!progress) return [];
+    const completesSet = Boolean(tile.district && progress === districts[tile.district].length - 1);
+    return [{ tile, index, owner, progress, completesSet }];
+  }).sort((a, b) => Number(b.completesSet) - Number(a.completesSet) ||
+    b.progress - a.progress || b.tile.price - a.tile.price);
+}
+
+function purchaseOffer(from, to, index, cash) {
+  return { from, to, give: { ...emptySide(), cash }, take: { ...emptySide(), assets: [index] } };
+}
+
+function districtSalePremium(before, after, id) {
+  const completed = new Set();
+  for (const index of assetsOf(before, id)) {
+    const { district } = BOARD[index];
+    const buyer = after.deeds[index]?.owner;
+    if (buyer === undefined || buyer === id || !district) continue;
+    if (districts[district].every((site) => after.deeds[site]?.owner === buyer)) completed.add(district);
+  }
+  return [...completed].reduce((sum, district) => sum + districts[district]
+    .reduce((rent, index) => rent + BOARD[index].rents[1] - BOARD[index].rent * 2, 0), 0);
+}
+
+function upcomingPrincipal(game, id) {
+  const loans = game.business?.loans[id] ?? [];
+  return loans.reduce((sum, loan) => sum + (loan.due <= game.round + 1 ? loan.principal : 0), 0);
 }
 
 export function createRuleBasedBot(projectedRisk) {
@@ -54,9 +88,7 @@ export function createRuleBasedBot(projectedRisk) {
         return [...actions].sort((a, b) => rank[a.type] - rank[b.type] || BOARD[a.index]?.price - BOARD[b.index]?.price)[0];
       }
 
-      const upcomingLoans = game.business?.loans[player.id].filter(({ due }) => due <= game.round + 1);
-      const reserve = (operatingReserve ?? cashReserve(game, player)) +
-        (upcomingLoans?.reduce((sum, loan) => sum + loan.principal, 0) ?? 0);
+      const reserve = (operatingReserve ?? cashReserve(game, player)) + upcomingPrincipal(game, player.id);
       if (game.auction?.sites) {
         const offer = actions.find(({ type }) => type === 'joinBuilding' || type === 'bid');
         if (!offer) return actions[0];
@@ -102,25 +134,38 @@ export function createRuleBasedBot(projectedRisk) {
 
     acceptTrade({ before, after, id }) {
       if (after.players[id].cash < Math.min(PEOPLE[id].reserve, before.players[id].cash)) return false;
-      return portfolioValue(after, id) >= portfolioValue(before, id) + 5;
+      return portfolioValue(after, id) >= portfolioValue(before, id) + 5 + districtSalePremium(before, after, id);
+    },
+
+    suggestPlayerPurchase(game) {
+      const buyer = game.players[game.current];
+      if (buyer.id === 0 || game.players[0].out || game.phase !== 'end' || game.doubles) return null;
+      const budget = buyer.cash - cashReserve(game, buyer) - upcomingPrincipal(game, buyer.id);
+      const buyerValue = portfolioValue(game, buyer.id);
+      const sellerValue = portfolioValue(game, 0);
+      for (const { tile, index, completesSet } of purchaseCandidates(game, buyer, true)) {
+        if (budget < tile.price) continue;
+        const projected = trade(game, purchaseOffer(buyer.id, 0, index, 0));
+        const limit = Math.floor(portfolioValue(projected, buyer.id) - buyerValue - 5);
+        const asking = Math.ceil(Math.max(tile.price * (completesSet ? 1.5 : 1.2),
+          sellerValue - portfolioValue(projected, 0) + districtSalePremium(game, projected, 0) + 5));
+        const cash = Math.min(budget, limit, asking);
+        if (cash >= tile.price) return purchaseOffer(buyer.id, 0, index, cash);
+      }
+      return null;
     },
 
     suggestTrade(game) {
       const buyer = game.players[game.current];
       if (buyer.id === 0 || game.phase !== 'end') return null;
-      const candidates = BOARD.flatMap((tile, index) => {
-        const owner = game.deeds[index]?.owner;
-        if (!tile.district || !owner || owner === buyer.id || !tradeable(game, owner).includes(index) ||
-          !districtProgress(game, buyer.id, index)) return [];
-        return [{ tile, index, owner, progress: districtProgress(game, buyer.id, index) }];
-      }).sort((a, b) => b.progress - a.progress || b.tile.price - a.tile.price);
-      const reserve = cashReserve(game, buyer);
+      const candidates = purchaseCandidates(game, buyer, false);
+      const reserve = cashReserve(game, buyer) + upcomingPrincipal(game, buyer.id);
       for (const candidate of candidates) {
         const { tile, index, owner } = candidate;
         for (const premium of [1.2, 1.45, 1.7, 2, 2.4]) {
           const cash = Math.ceil(tile.price * premium);
           if (buyer.cash - cash < reserve) break;
-          const proposal = { from: buyer.id, to: owner, give: { ...emptySide(), cash }, take: { ...emptySide(), assets: [index] } };
+          const proposal = purchaseOffer(buyer.id, owner, index, cash);
           const after = trade(game, proposal);
           if (this.acceptTrade({ before: game, after, id: owner }) &&
             this.acceptTrade({ before: game, after, id: buyer.id })) return after;
